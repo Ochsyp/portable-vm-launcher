@@ -2558,8 +2558,10 @@ function Save-PvmFileChange {
     } catch {
         if (-not (Test-PvmWriteError -ErrorRecord $_)) { throw }
         $failure = $_
-        # No rewrite took place, so the copy of the version before the latest one goes back.
-        if ($previous) { Restore-PvmPreviousCopy -Previous $previous -BackupPath $Change.PreviousBackup -LogPath $LogPath }
+        # No rewrite took place, so the copy of the version before the latest one goes back, unless
+        # the step keeps the new version.
+        $step = Get-PvmLeftoverStep -Path $Change.Path
+        if ($previous -and -not ($step -and $step.KeepsDisarmed)) { Restore-PvmPreviousCopy -Previous $previous -BackupPath $Change.PreviousBackup -LogPath $LogPath }
         $leftover = Get-PvmLeftoverProblem -Path $Change.Path
         if ($leftover) { throw (Get-PvmWriteStop -ErrorRecord $failure -Path $Change.Path -Template '{Leftover} Nothing was started.' -Values @{ Leftover = $leftover }) }
         # A refusal of Write-PvmFile comes before the swap, so the file is as the launcher found it,
@@ -4551,7 +4553,8 @@ function Invoke-PvmDisarm {
                 Write-PvmLog -Path $log -Message "Note: $name is pointed away from the stick, but a write of it did not finish: $cause"
                 return $false
             }
-            throw (Get-PvmStopException -Message "$(Format-PvmMessage -Names $Context.Names -Template '{VM} has ended, and') $(Get-PvmDisarmedText -Disk $Disk)`n`n$cause")
+            $message = "$(Format-PvmMessage -Names $Context.Names -Template '{VM} has ended, and') $(Get-PvmDisarmedText -Disk $Disk)`n`n$cause"
+            throw (Get-PvmStopException -Message "$message $(Get-PvmPutBackText -Context $Context -Disk $Disk)".Trim())
         }
         # A missing file's message says what to do, so another cause of it goes to the log.
         if ($Quiet -or ($missing -and $cause -cne 'it is missing')) { Write-PvmLog -Path $log -Message "Note: $name could not be pointed away from the stick: $cause" }
@@ -4602,6 +4605,20 @@ function Test-PvmDescriptorArmed {
     } catch { $true }
 }
 
+# Return the warning, as $Context names the VM, that the step of a leftover beside the disk file
+# $Disk puts a version back that may name the stick's disk, or '' when it puts none back.
+function Get-PvmPutBackText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][string]$Disk
+    )
+    $step = Get-PvmLeftoverStep -Path $Disk
+    if (-not $step -or -not @($step.Actions | Where-Object { $_.Do -eq 'Rename' }).Count) { return '' }
+    Format-PvmMessage -Names $Context.Names -Template 'The file that this step puts back may name the stick''s disk, so start {vm} only through the launcher.'
+}
+
 # Return the sentences, for a stop's message, of what a missing disk file $Disk may still name and
 # what to do, as $Context names the VM: the step of a swap that was cut off, which left the version
 # before it under another name, or else the words for a stick that was pulled out.
@@ -4613,7 +4630,7 @@ function Get-PvmMissingDiskText {
         [Parameter(Mandatory)][string]$Disk
     )
     $step = if ([IO.File]::Exists((Get-PvmWriteCopyPath -Path $Disk).Old)) { Get-PvmLeftoverProblem -Path $Disk } else { '' }
-    if ($step) { return "$step $(Format-PvmMessage -Names $Context.Names -Template 'The file that this step puts back may name the stick''s disk, so start {vm} only through the launcher.')" }
+    if ($step) { return "$step $(Get-PvmPutBackText -Context $Context -Disk $Disk)" }
     Format-PvmMessage -Names $Context.Names -Template 'If the stick was pulled out, the file on it may still name the stick''s disk. Start {vm} only through the launcher, whose next start sets that right.'
 }
 
@@ -4631,7 +4648,7 @@ function Get-PvmStillArmedText {
     $name = [IO.Path]::GetFileName($Disk)
     $shown = Read-PvmDescriptorFile -Path $Disk
     if (-not $shown.There) { return "$name is missing now. $(Get-PvmMissingDiskText -Context $Context -Disk $Disk)" }
-    if ($shown.Disarmed) { return "$(Get-PvmDisarmedText -Disk $Disk) $(Get-PvmLeftoverProblem -Path $Disk)".Trim() }
+    if ($shown.Disarmed) { return "$(Get-PvmDisarmedText -Disk $Disk) $(Get-PvmLeftoverProblem -Path $Disk) $(Get-PvmPutBackText -Context $Context -Disk $Disk)".Trim() }
     if (-not $shown.Armed) { return (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template "{Name} may name the stick's disk now. Start {vm} only through the launcher.") }
     Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template "{Name} names the stick's disk now. Start {vm} only through the launcher, whose next start sets that right."
 }
@@ -4727,7 +4744,8 @@ function Test-PvmVmRunningOrAssume {
 # with $Copies) as soon as it has ended. VirtualBox's background service may still hold the VM's
 # files, so for VirtualBox the launcher then waits up to 60 s for it to end and reads the disk
 # file once more: should it point at the stick again, the log says so and it is pointed away once
-# more, which the log says when it is done. Should the first try to point it away fail there, it tries once more after that wait.
+# more, which the log says when it is done. Should the first try to point it away fail there, it
+# tries once more after that wait.
 # A check whether the VM runs that fails counts as not yet started, or as still running; once the
 # checks have failed for $FailedChecks * $PollSeconds while it runs, the launcher stops watching
 # and says so. A VM that does not start stops the launcher, after the disarm; every stop that

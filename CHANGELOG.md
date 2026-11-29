@@ -305,6 +305,8 @@ All notable changes to this project are listed here. The format follows
     it. The fix moves the old version to LauncherData\backups\removed, as every fix does. A disarm
     of a legacy copy by the deploy tool names the same step. The copy of the version before the
     disarm is no longer put back in this case.
+  - A disarmed file that is not exactly its old version pointed away keeps the step that puts the old
+    version back; the message warns that the file this step puts back may name the stick's disk.
   - A file that cannot be read, or that another program changed: "so it may still name the stick's
     disk. Start the VM only through the launcher." in the place of "so it still names the stick's
     disk. The next start sets it right.", and "may name" after a failed start.

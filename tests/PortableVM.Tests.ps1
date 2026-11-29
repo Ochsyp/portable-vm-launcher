@@ -5127,6 +5127,36 @@ Describe 'What is known of a disk file' {
             [IO.File]::ReadAllText((Join-Path $script:stick.Backups 'VMware\stick.vmdk.previous.orig')) | Should -BeExactly (Get-TestDisarmed)
         }
 
+        It 'warns of the step that puts an armed version back beside a disarmed file that is not exactly it: <Case>' -ForEach @(
+            @{ Case = 'after the VM''s end' }, @{ Case = 'after a failed start' }
+        ) {
+            Set-TestHeldOld -Path $script:stick.VMwareDisk
+            # The disarm's new version gets one more byte after its swap.
+            Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old); if ($script:late -and $Path -eq $script:stick.VMwareDisk) { [IO.File]::AppendAllText($Path, "`n") } }
+            if ($Case -eq 'after a failed start') { Mock -ModuleName PortableVM Invoke-PvmStartProcess { $script:late = $true; throw [ComponentModel.Win32Exception]::new(2) } }
+            else { Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:late = $script:checks -ge 2; -not $script:late } }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.Message | Should -BeLike '*stick.vmdk is pointed away from the stick, but its old version is still beside it.*'
+            $result.Message | Should -BeLike '*remove stick.vmdk, then rename stick.vmdk.pvm-old back to stick.vmdk*The file that this step puts back may name the stick''s disk, so start the VM only through the launcher.'
+            $result.Message | Should -Not -BeLike '*names the stick''s disk now*'
+        }
+
+        It 'keeps the copy of the version before when a disarm fails after its swap and the new version stays' {
+            $script:late = $false
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:late = $script:checks -ge 2; -not $script:late }
+            # As when a program holds the new version right after the swap, before it is read back.
+            Mock -ModuleName PortableVM Switch-PvmFile {
+                [IO.File]::Replace($Temp, $Path, $Old)
+                if ($script:late -and $Path -eq $script:stick.VMwareDisk) { throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020) }
+            }
+            $copy = Join-Path $script:stick.Backups 'VMware\stick.vmdk.previous.orig'
+            Mock -ModuleName PortableVM Restore-PvmPreviousCopy {}
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.Message | Should -BeLike "The VM has ended, and stick.vmdk is pointed away from the stick, but its old version is still beside it.*$script:removeStep*"
+            Should -Invoke -CommandName Restore-PvmPreviousCopy -ModuleName PortableVM -Times 0 -Exactly
+            [IO.File]::ReadAllText($copy) | Should -BeExactly (Get-TestDisarmed)
+        }
+
         It 'lets the next start ask to remove that old version, and go on after a Yes' {
             Set-TestHeldOld -Path $script:stick.VMwareDisk
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:late = $script:checks -eq 2; $script:checks % 2 -eq 1 }
