@@ -270,10 +270,11 @@ All notable changes to this project are listed here. The format follows
   A stick pulled out around the VM's end could be reported so, although it still holds the file that
   points at it. Only these messages and log lines change, and only when the file is missing:
   - After the VM's end, where the launcher said nothing, or "still names the stick's disk" when the
-    whole drive was gone or the file went while it was written: "The VM has ended, but stick.vmdk is missing, so the launcher
-    could not point it away from the stick. If the stick was pulled out, the file on it may still
-    name the stick's disk; the next start through the launcher sets that right." Another cause
-    follows below. When a swap was cut off, its step follows in the place of the second sentence.
+    whole drive was gone or the file went while it was written: "The VM has ended, but stick.vmdk is
+    missing, so the launcher could not point it away from the stick. If the stick was pulled out,
+    the file on it may still name the stick's disk; the next start through the launcher sets that
+    right." Another cause follows below. When a swap was cut off, its step follows in the place of
+    the second sentence.
   - After a start that failed, or a VM that did not start: "stick.vmdk is missing now. If the stick
     was pulled out, the file on it may still name the stick's disk. Start the VM only through the
     launcher, whose next start sets that right.", and no longer "so the launcher pointed its disk
