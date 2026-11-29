@@ -644,7 +644,8 @@ Describe 'Writes on Linux' {
             $copies = @{ Root = $script:folder; Backups = (Join-Path $script:folder 'backups'); Path = $script:file }
             $run = { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies -Quiet:$Quiet }
             if ($Quiet) { & $run | Should -BeFalse }
-            else { Get-TestStop $run | Should -BeLike 'The VM has ended, but the launcher could not point a.vmdk away from the stick, so it still names*' }
+            elseif ($Case -eq 'another program changed it') { Get-TestStop $run | Should -BeLike 'The VM has ended, but the launcher could not point a.vmdk away from the stick, so it still names*' }
+            else { Get-TestStop $run | Should -BeLike 'The VM has ended, but a.vmdk is missing, so the launcher could not point it away from the stick.*' }
             if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) | Should -Not -Match 'is pointed away' }
         }
 

@@ -4389,8 +4389,9 @@ function Assert-PvmStickUnchanged {
 # Prepare pointing the descriptor $Path away from the stick: every FLAT extent that names a raw
 # device names the disarmed device instead (ConvertTo-PvmDisarmedDescriptorText), and every other
 # byte stays. Returns the change for Save-PvmFileChange, with the copies $BackupPath and
-# $PreviousPath, or $null when the file is missing or names no raw device any more. It logs
-# nothing; Invoke-PvmDisarm logs the disarm once it is written.
+# $PreviousPath, or $null when the file is missing or names no raw device any more, which
+# Invoke-PvmDisarm tells apart. It logs nothing; Invoke-PvmDisarm logs the disarm once it is
+# written.
 function Get-PvmDisarmChange {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4417,9 +4418,10 @@ function Get-PvmDisarmChange {
 
 # Point the disk file $Disk away from the stick (Get-PvmDisarmChange) through the safe write, with
 # its copies $Copies (Root, Backups, Path for Get-PvmBackupPath), as $Context describes. Returns
-# $true when the file names no raw device now. With -Quiet a failure only goes to the log, as a
-# note, and returns $false; otherwise it throws a stop that says the VM has ended and the file
-# still points at the stick.
+# $true when the file is there and names no raw device now. A missing file proves nothing: a stick
+# that was pulled out still holds the file as it was. With -Quiet a failure only goes to the log,
+# as a note, and returns $false; otherwise it throws a stop that says the VM has ended and the file
+# still points at the stick, or that it is missing and may.
 function Invoke-PvmDisarm {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -4435,7 +4437,7 @@ function Invoke-PvmDisarm {
         if ($null -ne $change) {
             Save-PvmFileChange -Change $change -LogPath $log
             Write-PvmLog -Path $log -Message "$([IO.Path]::GetFileName($Disk)): pointed away from the stick"
-        }
+        } elseif (-not [IO.File]::Exists($Disk)) { throw (Get-PvmStopException -Message 'it is missing') }
         $true
     } catch {
         $cause = Get-PvmStopMessage -ErrorRecord $_
@@ -4459,6 +4461,13 @@ function Invoke-PvmDisarm {
             Write-PvmLog -Path $log -Message "Note: $name could not be pointed away from the stick: $cause"
             return $false
         }
+        if (-not [IO.File]::Exists($Disk)) {
+            $message = Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template (
+                '{VM} has ended, but {Name} is missing, so the launcher could not point it away from the stick. ' +
+                'If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.')
+            if ($cause -cne 'it is missing') { $message += "`n`n$cause" }
+            throw (Get-PvmStopException -Message $message)
+        }
         throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name; Cause = $cause } -Template (
                     "{VM} has ended, but the launcher could not point {Name} away from the stick, so it still names the stick's disk. The next start sets it right.`n`n{Cause}")))
     }
@@ -4478,8 +4487,8 @@ function Test-PvmDescriptorArmed {
     } catch { $true }
 }
 
-# Return the sentences, for a stop's message, that the disk file $Disk names the stick's disk now
-# and what to do until the next start, as $Context names the VM.
+# Return the sentences, for a stop's message, that the disk file $Disk names the stick's disk now,
+# or that it is missing and may, and what to do until the next start, as $Context names the VM.
 function Get-PvmStillArmedText {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4487,7 +4496,12 @@ function Get-PvmStillArmedText {
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$Disk
     )
-    Format-PvmMessage -Names $Context.Names -Values @{ Name = [IO.Path]::GetFileName($Disk) } -Template "{Name} names the stick's disk now. Start {vm} only through the launcher, whose next start sets that right."
+    $template = if ([IO.File]::Exists($Disk)) { "{Name} names the stick's disk now. Start {vm} only through the launcher, whose next start sets that right." }
+    else {
+        '{Name} is missing, so the launcher could not point it away from the stick. If the stick was pulled out, the file on it may still name the stick''s disk. ' +
+        'Start {vm} only through the launcher, whose next start sets that right.'
+    }
+    Format-PvmMessage -Names $Context.Names -Values @{ Name = [IO.Path]::GetFileName($Disk) } -Template $template
 }
 
 # Return the stop for the failure $ErrorRecord, in the step $Context.Step, that leaves the disk
@@ -4516,7 +4530,8 @@ function Get-PvmStillArmedStop {
 # After a start in $Program that stops once the disk file $Disk is armed, point the file away
 # from the stick quietly (Invoke-PvmDisarm -Quiet, with $Copies). VirtualBox's background service
 # may still hold the file, so for VirtualBox a first try that fails is tried once more after the
-# service has ended, waiting up to 60 s. Returns $true when the file names no raw device now.
+# service has ended, waiting up to 60 s. Returns $true when the file is there and names no raw
+# device now.
 function Invoke-PvmDisarmAfterStop {
     [CmdletBinding()]
     [OutputType([bool])]

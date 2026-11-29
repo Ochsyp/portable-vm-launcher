@@ -266,6 +266,20 @@ All notable changes to this project are listed here. The format follows
   the file pointed at the stick says so. The read-only check says when a disk file points at the
   stick while no VM runs, which needs attention, and the stick-check tool knows the new log lines
   and notes (phase 9)
+- A missing disk file no longer counts as pointed away from the stick, in VMware and in VirtualBox.
+  A stick pulled out around the VM's end could be reported so although it still holds the file that
+  points at it. When the VM has ended, the launcher now says "The VM has ended, but stick.vmdk is
+  missing, so the launcher could not point it away from the stick. If the stick was pulled out, the
+  file on it may still name the stick's disk; the next start through the launcher sets that right.",
+  with the cause below when it went while it was written; that case said before that the file
+  "still names the stick's disk". After a start that failed, or a VM that did not start, "stick.vmdk
+  is missing, so the launcher could not point it away from the stick. If the stick was pulled out,
+  the file on it may still name the stick's disk. Start the VM only through the launcher, whose next
+  start sets that right." takes the place of no sentence, or of "stick.vmdk names the stick's disk
+  now.", and "so the launcher pointed its disk file away from the stick again" is left out. The log
+  has "Note: stick.vmdk could not be pointed away from the stick: it is missing" in these cases and
+  in the first of VirtualBox's two tries. In VirtualBox the note that the file could not be read
+  once more is then left out, since the launcher stops.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records
