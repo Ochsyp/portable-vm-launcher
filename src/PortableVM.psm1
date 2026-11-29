@@ -167,8 +167,13 @@ function Hide-PvmLogPlace {
     $places = Get-Variable -Name PvmLogPlace -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     foreach ($place in @($places | Where-Object { $_ } | Sort-Object -Property { $_.Text.Length } -Descending)) { $Message = $Message.Replace($place.Text, $place.Name) }
     if (-not (Test-PvmLinuxHost)) { return $Message }
-    $Message = $Message -creplace '/dev/(?!PortableVM-disarmed\b)[^\s"''<>|()]*[^\s"''<>|().,;:]', '<device>'
-    $Message -creplace '(?:/run)?/media/[^/\s"'']+', '<mounts>' -creplace '/home/[^/\s"'']+', '<home>'
+    $Message = $Message -creplace '/dev/(?!PortableVM-disarmed(?![\w-]|\.\w))[^\s"''<>|()]*[^\s"''<>|().,;:]', '<device>'
+    # VirtualBox's own folder for its programs has the user's name.
+    $Message = $Message -creplace '/tmp/\.vbox-[^/\s"'']+-ipc', '<ipc>'
+    $Message = $Message -creplace '(?:(?:/run)?/media|/mnt)/[^\s"'',;)]+', '<mounts>' -creplace '/home/[^\s"'',;)]+', '<home>'
+    $user = [Environment]::UserName
+    if ("$user".Length -lt 3) { return $Message }
+    $Message -creplace "(?<![\w.-])$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
 }
 
 # Append the message $Message to the log file $Path as Format-PvmLogText gives it, with the time
@@ -603,26 +608,34 @@ function Invoke-PvmReadSystemFile {
 }
 
 # Return what the folder $Path on Linux holds, at any depth, each with its Path and IsLink. A folder
-# that is a link is not entered, nor one this user may not read.
+# that is a link is not entered. Throws when a folder cannot be read.
 function Invoke-PvmGetProgramFile {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][string]$Path)
     Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
-    foreach ($entry in @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction SilentlyContinue)) {
+    foreach ($entry in @(Get-ChildItem -LiteralPath $Path -Recurse -Force -ErrorAction Stop)) {
         [pscustomobject]@{ Path = $entry.FullName; IsLink = [bool]$entry.LinkTarget }
     }
 }
 
-# Return whether the path $Path is There on Linux, as a file, a folder or a link, and the Target of a
-# link as it is written, '' for all else.
+# Return whether the path $Path is There on Linux, as a file, a Folder or a link, and the Target of a
+# link as it is written, '' for all else. Throws when that cannot be told, as below a folder that
+# this user may not enter.
 function Invoke-PvmGetLink {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][string]$Path)
     Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
-    $target = [IO.FileInfo]::new($Path).LinkTarget
-    [pscustomobject]@{ There = [bool]$target -or [IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path); Target = "$target" }
+    try { $attributes = [IO.File]::GetAttributes($Path) }
+    catch {
+        for ($exception = $_.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+            if ($exception -is [IO.FileNotFoundException] -or $exception -is [IO.DirectoryNotFoundException]) { return [pscustomobject]@{ There = $false; Target = ''; Folder = $false } }
+        }
+        throw
+    }
+    $target = "$([IO.FileInfo]::new($Path).LinkTarget)"
+    [pscustomobject]@{ There = $true; Target = $target; Folder = -not $target -and [bool]($attributes -band [IO.FileAttributes]::Directory) }
 }
 
 # Start the program $FilePath with $ArgumentList and return without waiting for it. Start-Process
@@ -2949,15 +2962,27 @@ function Get-PvmLinuxProcessState {
         return 'Own'
     }
     # A process whose first thread has ended looks dead although its other threads run.
-    if ($status -match '(?m)^State:[ \t]+[ZXx]\b' -and $status -notmatch '(?m)^Threads:[ \t]+(?!1\b)\d+\b') { return 'Gone' }
+    if ($status -match '(?m)^State:[ \t]+[ZXx]\b' -and $status -notmatch '(?m)^Threads:[ \t]+(?![01]\b)\d+\b') { return 'Gone' }
     $user = [regex]::Match($status, $pattern)
     try { $own = [regex]::Match((Invoke-PvmReadSystemFile -Path '/proc/self/status'), $pattern) } catch { return 'Own' }
     if ($user.Success -and $own.Success -and $user.Groups[1].Value -cne $own.Groups[1].Value) { return 'Other' }
     'Own'
 }
 
+# Return the names of the programs that run a VirtualBox VM, without .exe; one of them is on Linux
+# only.
+function Get-PvmVirtualBoxVmName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    'VirtualBoxVM'
+    'VBoxHeadless'
+    if (Test-PvmLinuxHost) { 'VBoxSDL' }
+}
+
 # Return whether the process $Process may be the VirtualBox VM $VmUuid: a GUID in its command line
-# (Find-PvmGuid) equals $VmUuid, or the command line cannot be read.
+# (Find-PvmGuid) equals $VmUuid, or the command line cannot be read. On Linux a VM can also be
+# started by its name, so there one without any GUID may be it.
 function Test-PvmVirtualBoxVmProcess {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -2966,7 +2991,9 @@ function Test-PvmVirtualBoxVmProcess {
         [Parameter(Mandatory)][string]$VmUuid
     )
     if (-not $Process.CommandLine) { return $true }
-    @(Find-PvmGuid -Text $Process.CommandLine) -contains [guid]$VmUuid
+    $guids = @(Find-PvmGuid -Text $Process.CommandLine)
+    if (-not $guids.Count -and (Test-PvmLinuxHost)) { return $true }
+    $guids -contains [guid]$VmUuid
 }
 
 # Return whether the output $Output of `VBoxManage list vms` lists the VM $VmUuid: a line that
@@ -3006,13 +3033,13 @@ function Get-PvmVirtualBoxListing {
     'Missing'
 }
 
-# Return whether a VirtualBox VM process on this PC (VirtualBoxVM or VBoxHeadless) may be
+# Return whether a VirtualBox VM process on this PC (Get-PvmVirtualBoxVmName) may be
 # the VM $VmUuid (Test-PvmVirtualBoxVmProcess).
 function Test-PvmRunningInVirtualBox {
     [CmdletBinding()]
     [OutputType([bool])]
     param([string]$VmUuid)
-    $processes = @(Invoke-PvmGetProcess -Name 'VirtualBoxVM', 'VBoxHeadless')
+    $processes = @(Invoke-PvmGetProcess -Name @(Get-PvmVirtualBoxVmName))
     # Without the VM's UUID, any VirtualBox VM may be this one.
     if (-not $VmUuid) { return [bool]$processes.Count }
     [bool]($processes | Where-Object { Test-PvmVirtualBoxVmProcess -Process $_ -VmUuid $VmUuid })
@@ -3637,7 +3664,7 @@ function Test-PvmVirtualBoxOpen {
     [CmdletBinding()]
     [OutputType([bool])]
     param()
-    if (@(Invoke-PvmGetProcess -Name 'VirtualBox', 'VirtualBoxVM', 'VBoxHeadless').Count) { return $true }
+    if (@(Invoke-PvmGetProcess -Name (@('VirtualBox') + @(Get-PvmVirtualBoxVmName))).Count) { return $true }
     [bool](Invoke-PvmTestProcess -Name 'VBoxSVC')
 }
 
@@ -3892,6 +3919,8 @@ function Get-PvmSmallPcStop {
             $document = New-Object System.Xml.XmlDocument
             $document.Load($reader)
         } finally { $reader.Dispose() }
+        # A setting of VirtualBox's own can give the VM another size.
+        if ($document.SelectNodes("//*[local-name()='ExtraDataItem' and contains(@name, 'VBoxInternal') and contains(@name, '/RamSize')]").Count) { throw 'another size' }
         $sizes = @(foreach ($node in $document.SelectNodes("//*[local-name()='Memory']")) {
                 [int64]$size = 0
                 if (-not [int64]::TryParse($node.GetAttribute('RAMSize'), [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$size) -or $size -lt 1) { throw 'no size' }
@@ -4218,7 +4247,7 @@ function Get-PvmLinuxOwner {
     if ($answer.ExitCode -ne 0 -or $lines.Count -ne $Path.Count) { throw 'stat failed.' }
     for ($index = 0; $index -lt $Path.Count; $index++) {
         $match = [regex]::Match($lines[$index], '\A(\d{1,10}) ([0-7]{1,4}) (.+)\z')
-        if (-not $match.Success -or $match.Groups[3].Value -cne $Path[$index]) { throw 'stat said something else.' }
+        if (-not $match.Success -or -not [string]::Equals($match.Groups[3].Value, $Path[$index], [StringComparison]::Ordinal)) { throw 'stat said something else.' }
         [pscustomobject]@{ Path = $Path[$index]; Uid = [int64]$match.Groups[1].Value; Mode = [Convert]::ToInt32($match.Groups[2].Value, 8) }
     }
 }
@@ -4236,15 +4265,16 @@ function Get-PvmLinuxPathStep {
     )
     $at = ''
     $rest = New-Object System.Collections.Generic.List[string]
-    $rest.AddRange([string[]]@($Path.Split('/') | Where-Object { $_ }))
+    $rest.AddRange([string[]]@($Path.Split('/') | Where-Object { $_.Length }))
     $links = 0
     '/'
     while ($rest.Count) {
         $name = $rest[0]
         $rest.RemoveAt(0)
-        if ($name -ceq '.') { continue }
-        if ($name -ceq '..') {
-            $at = if ($at) { $at.Substring(0, $at.LastIndexOf('/')) } else { '' }
+        # Names are compared by their letters alone, so that one that only looks the same is another.
+        if ([string]::Equals($name, '.', [StringComparison]::Ordinal)) { continue }
+        if ([string]::Equals($name, '..', [StringComparison]::Ordinal)) {
+            $at = if ($at.Length) { $at.Substring(0, $at.LastIndexOf([char]'/')) } else { '' }
             continue
         }
         $link = Invoke-PvmGetLink -Path "$at/$name"
@@ -4255,8 +4285,8 @@ function Get-PvmLinuxPathStep {
         if ($link.Target) {
             $links++
             if ($links -gt 40) { throw 'The links go on without an end.' }
-            if ($link.Target.StartsWith('/')) { $at = '' }
-            $rest.InsertRange(0, [string[]]@($link.Target.Split('/') | Where-Object { $_ }))
+            if ($link.Target[0] -eq [char]'/') { $at = '' }
+            $rest.InsertRange(0, [string[]]@($link.Target.Split('/') | Where-Object { $_.Length }))
             continue
         }
         $at = "$at/$name"
@@ -4269,10 +4299,10 @@ function Get-PvmLinuxPathStep {
 # Return whether only root can change VirtualBox's programs in the folder $VirtualBoxDir on Linux, as
 # Trusted, and Why not, in words that end a sentence. It takes the place of Windows' check of the
 # signature: the programs run as the user, some with root's rights, so one that another account could
-# put in their place must not run. Every file and folder in it, and every step of the way to it and
-# of each link (Get-PvmLinuxPathStep), must belong to root, with no write right for its group or
-# others; setuid and setgid do not count against a program. The programs that a start uses must be
-# there.
+# put in their place must not run. Every file and folder in it and in each folder that a link in it
+# leads to, and every step of the way to it and of each link (Get-PvmLinuxPathStep), must belong to
+# root, with no write right for its group or others; setuid and setgid do not count against a program.
+# The programs that a start uses must be there.
 function Test-PvmTrustedProgram {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4280,15 +4310,33 @@ function Test-PvmTrustedProgram {
     try {
         $way = @(Get-PvmLinuxPathStep -Path $VirtualBoxDir -Whole)
         $folder = $way[-1]
-        $entries = @(Invoke-PvmGetProgramFile -Path $folder)
-        foreach ($name in 'VBoxManage', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless') {
-            $there = [bool]@($entries | Where-Object { $_.Path -ceq "$folder/$name" }).Count
-            if ($there) { try { $null = Get-PvmLinuxPathStep -Path "$folder/$name" -Whole } catch { $there = $false } }
-            if (-not $there) { return [pscustomobject]@{ Trusted = $false; Why = "$name is missing" } }
+        # Every name counts by its letters alone.
+        $paths = New-Object System.Collections.Generic.List[string]
+        $known = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $entered = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $there = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $open = New-Object System.Collections.Generic.Queue[string]
+        foreach ($step in $way) { if ($known.Add($step)) { $paths.Add($step) } }
+        $open.Enqueue($folder)
+        while ($open.Count) {
+            $at = $open.Dequeue()
+            if (-not $entered.Add($at)) { continue }
+            foreach ($entry in @(Invoke-PvmGetProgramFile -Path $at)) {
+                # The rights of a link itself say nothing, only those of the folder that holds it.
+                $steps = if ($entry.IsLink) { @(Get-PvmLinuxPathStep -Path $entry.Path) } else { @($entry.Path) }
+                foreach ($step in $steps) { if ($known.Add($step)) { $paths.Add($step) } }
+                if ($paths.Count -gt 20000) { throw 'Too many files.' }
+                if (-not $entry.IsLink) { $null = $there.Add($entry.Path); continue }
+                $last = try { @(Get-PvmLinuxPathStep -Path $entry.Path -Whole)[-1] } catch { if ("$($_.Exception.Message)" -cne 'The path leads to nothing.') { throw }; '' }
+                if (-not $last) { continue }
+                $null = $there.Add($entry.Path)
+                if ((Invoke-PvmGetLink -Path $last).Folder) { $open.Enqueue($last) }
+            }
         }
-        # The rights of a link itself say nothing, only those of the folder that holds it.
-        $paths = @($way) + @(foreach ($entry in $entries) { if ($entry.IsLink) { Get-PvmLinuxPathStep -Path $entry.Path } else { $entry.Path } })
-        foreach ($owner in @(Get-PvmLinuxOwner -Path ([string[]]@($paths | Select-Object -Unique)))) {
+        foreach ($name in 'VBoxManage', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless') {
+            if (-not $there.Contains("$folder/$name")) { return [pscustomobject]@{ Trusted = $false; Why = "$name is missing" } }
+        }
+        foreach ($owner in @(Get-PvmLinuxOwner -Path $paths.ToArray())) {
             if ($owner.Uid -ne 0) { return [pscustomobject]@{ Trusted = $false; Why = "$($owner.Path) does not belong to root" } }
             if ($owner.Mode -band 18) { return [pscustomobject]@{ Trusted = $false; Why = "$($owner.Path) can be written by others than root" } }
         }
@@ -4296,6 +4344,15 @@ function Test-PvmTrustedProgram {
         return [pscustomobject]@{ Trusted = $false; Why = 'the launcher could not read who may change it' }
     }
     [pscustomobject]@{ Trusted = $true; Why = '' }
+}
+
+# Return whether this Linux PC shows the processes of other users, which it can be set to hide: the
+# first process is root's. Without them a VM that runs already can be missed.
+function Test-PvmProcessVisible {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    try { [bool](Invoke-PvmReadSystemFile -Path '/proc/1/status') } catch { $false }
 }
 
 # Return whether VirtualBox's kernel driver is loaded, without which no VM starts on Linux.
@@ -4492,6 +4549,9 @@ function Get-PvmDecisionMessage {
             return 'Neither VMware Workstation nor VirtualBox is installed on this PC.'
         }
         'Unsigned' {
+            if ((Test-PvmLinuxHost) -and $Snapshot.VirtualBoxWhy -cmatch '\A(\w+) is missing\z') {
+                return Format-PvmMessage -Names $names -Template 'VirtualBox on this PC has no {Program}, which a start needs. On a Debian-based Linux VirtualBox''s window is a package of its own, virtualbox-qt. Install it, then start {vm} again. Nothing was started.' -Values @{ Program = $Matches[1] }
+            }
             if (Test-PvmLinuxHost) {
                 return Format-PvmMessage -Names $names -Template 'VirtualBox''s programs could have been changed by someone other than this PC''s administrator: {Why}. The launcher starts nothing with them. Reinstall VirtualBox with this PC''s package manager, then start {vm} again.' -Values @{ Why = $Snapshot.VirtualBoxWhy }
             }
@@ -4704,6 +4764,10 @@ function Invoke-PvmVirtualBox {
     Invoke-PvmSetEnvironment -Name 'VBOX_USER_HOME' -Value (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome'])
     $names = $Context.Names
     foreach ($kind in $Decision.Stops) { Invoke-PvmStopUnlessDryRun -Context $Context -Message (Get-PvmDecisionMessage -Kind $kind -Context $Context -Snapshot $Snapshot -Use 'VirtualBox') }
+    if ((Test-PvmLinuxHost) -and -not (Test-PvmProcessVisible)) {
+        Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $names -Template (
+                'The launcher cannot see every process of this PC, since it hides those of other users, so it cannot tell whether {vm} runs already. Nothing was started.'))
+    }
     if ((Test-PvmLinuxHost) -and -not (Test-PvmVirtualBoxDriver)) {
         Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $names -Template (
                 'VirtualBox''s kernel driver is not loaded on this PC, as can happen after a system update. Restart the PC; if that does not help, ' +
@@ -4712,7 +4776,7 @@ function Invoke-PvmVirtualBox {
     if ($Context.VmFiles.VirtualBoxProblem) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $Context.VmFiles.VirtualBoxProblem }
     foreach ($problem in @(Get-PvmVirtualBoxStorageProblem -Context $Context -Disk $Context.StickDisk)) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $problem }
     $layout = Get-PvmStartLayout -Context $Context -Drive $Drive
-    $open = @(Invoke-PvmGetProcess -Name 'VirtualBox', 'VirtualBoxVM', 'VBoxHeadless')
+    $open = @(Invoke-PvmGetProcess -Name (@('VirtualBox') + @(Get-PvmVirtualBoxVmName)))
     if ($open.Count) {
         # VirtualBox hides its VM processes' command lines, so VirtualBox is asked whether this VM is
         # the one running; a VBoxManage not signed by its maker is not run, also in a dry run.

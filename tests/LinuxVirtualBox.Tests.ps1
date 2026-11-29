@@ -117,11 +117,20 @@ Describe 'VirtualBox on Linux' {
             @('VBoxRT.so', 'components', 'components/VBoxC.so' | ForEach-Object { [pscustomobject]@{ Path = "$script:dir/$_"; IsLink = $false } })
             $script:links = @{}
             $script:missing = @()
-            Mock -ModuleName PortableVM Invoke-PvmGetProgramFile { if ($Path -cne $script:listed) { throw "Not asked for: $Path" }; $script:entries }
+            # Other folders that a link leads to, and what they hold.
+            $script:folders = @{}
+            Mock -ModuleName PortableVM Invoke-PvmGetProgramFile {
+                if ($Path -ceq $script:listed) { return $script:entries }
+                if (-not $script:folders.ContainsKey($Path)) { throw "Not asked for: $Path" }
+                $script:folders[$Path]
+            }
             $script:listed = $script:dir
-            Mock -ModuleName PortableVM Invoke-PvmGetLink { [pscustomobject]@{ There = $script:missing -cnotcontains $Path; Target = "$($script:links[$Path])" } }
+            Mock -ModuleName PortableVM Invoke-PvmGetLink {
+                [pscustomobject]@{ There = $script:missing -cnotcontains $Path; Target = "$($script:links[$Path])"; Folder = $Path -ceq $script:listed -or $script:folders.ContainsKey($Path) }
+            }
             # What stat says, with $script:odd for some of the paths.
-            $script:odd = @{ "$script:dir/VirtualBoxVM" = '0 6755'; "$script:dir/VBoxHeadless" = '0 6755' }
+            $script:odd = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+            foreach ($program in 'VirtualBoxVM', 'VBoxHeadless') { $script:odd["$script:dir/$program"] = '0 6755' }
             $script:statExit = 0
             $script:statText = $null
             $script:statThrows = $false
@@ -194,6 +203,60 @@ Describe 'VirtualBox on Linux' {
             $result.Trusted | Should -Be (-not $Why)
         }
 
+        It 'by everything in a folder that a link leads to: <Odd>' -ForEach @(
+            @{ Odd = ''; Why = '' }
+            @{ Odd = '/srv/comp/VBoxC.so'; Why = '/srv/comp/VBoxC.so does not belong to root' }
+            @{ Odd = '/srv/comp/sub'; Why = '/srv/comp/sub does not belong to root' }
+            @{ Odd = '/data/deep/a.so'; Why = '/data/deep/a.so does not belong to root' }
+        ) {
+            $script:entries += [pscustomobject]@{ Path = "$script:dir/linked"; IsLink = $true }
+            $script:links["$script:dir/linked"] = '/srv/comp'
+            $script:folders['/srv/comp'] = @([pscustomobject]@{ Path = '/srv/comp/VBoxC.so'; IsLink = $false }, [pscustomobject]@{ Path = '/srv/comp/sub'; IsLink = $false }, [pscustomobject]@{ Path = '/srv/comp/deep'; IsLink = $true })
+            $script:links['/srv/comp/deep'] = '/data/deep'
+            # A folder that leads back is entered once.
+            $script:folders['/data/deep'] = @([pscustomobject]@{ Path = '/data/deep/a.so'; IsLink = $false }, [pscustomobject]@{ Path = '/data/deep/back'; IsLink = $true })
+            $script:links['/data/deep/back'] = '/srv/comp'
+            if ($Odd) { $script:odd[$Odd] = '1000 777' }
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly $Why
+        }
+
+        It 'never when a link leads to more files than any program has' {
+            $script:entries += [pscustomobject]@{ Path = "$script:dir/linked"; IsLink = $true }
+            $script:links["$script:dir/linked"] = '/srv/all'
+            $script:folders['/srv/all'] = @(1..20001 | ForEach-Object { [pscustomobject]@{ Path = "/srv/all/$_"; IsLink = $false } })
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly 'the launcher could not read who may change it'
+        }
+
+        It 'by each name as it is, not by what looks or sorts the same: <Case>' -ForEach @(
+            @{ Case = 'a soft hyphen'; Name = "VBox$([char]0xAD)RT.so" }, @{ Case = 'a zero-width blank'; Name = "VBoxRT$([char]0x200B).so" }, @{ Case = 'other letters'; Name = 'vboxrt.so' }
+        ) {
+            # The twin of root's comes first; the user's own comes second.
+            $script:entries = @([pscustomobject]@{ Path = "$script:dir/$Name"; IsLink = $false }) + @($script:entries)
+            $script:odd["$script:dir/VBoxRT.so"] = '1000 777'
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly "$script:dir/VBoxRT.so does not belong to root"
+        }
+
+        It 'never with stat naming another path that looks the same' {
+            $script:statText = $null
+            $script:odd["$script:dir/VBoxRT.so"] = '0 755'
+            Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = (@($ArgumentList | Select-Object -Skip 3 | ForEach-Object { "0 755 $_".Replace('VBoxRT', "VBox$([char]0xAD)RT") }) -join "`n") } } -ParameterFilter { $FilePath -eq '/usr/bin/stat' }
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly 'the launcher could not read who may change it'
+        }
+
+        It 'never with a program whose name only looks like the right one' {
+            $script:entries = @($script:entries | Where-Object { $_.Path -cne "$script:dir/VBoxSVC" }) + [pscustomobject]@{ Path = "$script:dir/VBox$([char]0xAD)SVC"; IsLink = $false }
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly 'VBoxSVC is missing'
+        }
+
+        It 'by the steps of a path with names that begin with a combining letter or hold a soft hyphen' {
+            $odd = "$([char]0x301)x"
+            @(Get-PvmLinuxPathStep -Path "/srv/$odd/../b") | Should -BeExactly @('/', '/srv', "/srv/$odd", '/srv/b')
+            $dots = ".$([char]0xAD)."
+            @(Get-PvmLinuxPathStep -Path "/srv/a/$dots/b") | Should -BeExactly @('/', '/srv', '/srv/a', "/srv/a/$dots", "/srv/a/$dots/b")
+            $script:links['/srv/l'] = "/$odd/y"
+            @(Get-PvmLinuxPathStep -Path '/srv/l') | Should -BeExactly @('/', '/srv', "/$odd", "/$odd/y")
+        }
+
         It 'never by links in a ring' {
             $script:entries += [pscustomobject]@{ Path = "$script:dir/link"; IsLink = $true }
             $script:links["$script:dir/link"] = '/srv/a'
@@ -249,6 +312,12 @@ Describe 'VirtualBox on Linux' {
             $result = Test-PvmTrustedProgram -VirtualBoxDir $script:dir
             $result.Trusted | Should -BeFalse
             $result.Why | Should -BeExactly 'the launcher could not read who may change it'
+        }
+
+        It 'and a program that is missing has a message of its own' {
+            $context = [pscustomobject]@{ Names = $script:names; Settings = @{}; Root = '/media/user/DATA' }
+            Get-PvmDecisionMessage -Kind 'Unsigned' -Context $context -Snapshot ([pscustomobject]@{ VirtualBoxWhy = 'VirtualBoxVM is missing'; VMwareWhy = '' }) -Use 'VirtualBox' |
+                Should -BeExactly 'VirtualBox on this PC has no VirtualBoxVM, which a start needs. On a Debian-based Linux VirtualBox''s window is a package of its own, virtualbox-qt. Install it, then start the VM again. Nothing was started.'
         }
 
         It 'and the stop names it in words of Linux' {
@@ -340,6 +409,8 @@ Describe 'Processes on Linux' {
         @{ Case = 'own, dead'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $false }
         @{ Case = 'own, whose first thread ended while others run'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t21`n" }; Runs = $true }
         @{ Case = 'own, dead with its one thread'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t1`n" }; Runs = $false }
+        @{ Case = 'own, being removed, without a thread'; Status = @{ 7 = "State:`tX (dead)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t0`n" }; Runs = $false }
+        @{ Case = 'own, with ten threads, dead leader'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t10`n" }; Runs = $true }
         @{ Case = 'own, being removed'; Status = @{ 7 = "State:`tX (dead)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $false }
         @{ Case = 'own, stopped'; Status = @{ 7 = "State:`tT (stopped)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $true }
         @{ Case = 'gone meanwhile'; Status = @{ 7 = [IO.DirectoryNotFoundException]::new('gone') }; Runs = $false }
@@ -350,6 +421,25 @@ Describe 'Processes on Linux' {
     ) {
         $script:status = $Status
         Invoke-PvmTestProcess -Name 'VBoxSVC' | Should -Be $Runs
+        Should -Invoke -CommandName Get-Process -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { ($Name -join ',') -ceq 'VBoxSVC' }
+    }
+
+    It 'hold a VM started by its name, which the launcher cannot tell from another one: <CommandLine>' -ForEach @(
+        @{ CommandLine = '/usr/lib/virtualbox/VBoxHeadless --startvm Test'; May = $true }
+        @{ CommandLine = '/usr/lib/virtualbox/VirtualBoxVM --comment Test --startvm 5ca1ab1e-0000-4000-8000-000000000001'; May = $true }
+        @{ CommandLine = '/usr/lib/virtualbox/VirtualBoxVM --comment Test --startvm 5ca1ab1e-0000-4000-8000-000000000002'; May = $false }
+        @{ CommandLine = ''; May = $true }
+    ) {
+        Test-PvmVirtualBoxVmProcess -Process ([pscustomobject]@{ CommandLine = $CommandLine }) -VmUuid '5ca1ab1e-0000-4000-8000-000000000001' | Should -Be $May
+    }
+
+    It 'of VirtualBox are asked for with the one that only Linux has' {
+        Mock -ModuleName PortableVM Invoke-PvmGetProcess {}
+        Mock -ModuleName PortableVM Invoke-PvmTestProcess { $false }
+        $null = Test-PvmRunningInVirtualBox -VmUuid '5ca1ab1e-0000-4000-8000-000000000001'
+        Should -Invoke -CommandName Invoke-PvmGetProcess -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { ($Name -join ',') -ceq 'VirtualBoxVM,VBoxHeadless,VBoxSDL' }
+        $null = Test-PvmVirtualBoxOpen
+        Should -Invoke -CommandName Invoke-PvmGetProcess -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { ($Name -join ',') -ceq 'VirtualBox,VirtualBoxVM,VBoxHeadless,VBoxSDL' }
     }
 
     It 'count every one when the launcher''s own user cannot be read: <Self>' -ForEach @(@{ Self = $null }, @{ Self = '' }, @{ Self = "Uid:`tx`n" }) {
@@ -383,6 +473,13 @@ Describe 'Processes on Windows' {
         $env:PVM_TEST = '0'
     }
     AfterEach { $env:PVM_TEST = '1' }
+
+    It 'of VirtualBox are asked for by the same names as before, and a VM without its UUID is another one' {
+        Mock -ModuleName PortableVM Invoke-PvmGetProcess {}
+        $null = Test-PvmRunningInVirtualBox -VmUuid '5ca1ab1e-0000-4000-8000-000000000001'
+        Should -Invoke -CommandName Invoke-PvmGetProcess -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { ($Name -join ',') -ceq 'VirtualBoxVM,VBoxHeadless' }
+        Test-PvmVirtualBoxVmProcess -Process ([pscustomobject]@{ CommandLine = 'VBoxHeadless --startvm Test' }) -VmUuid '5ca1ab1e-0000-4000-8000-000000000001' | Should -BeFalse
+    }
 
     It 'still count those of the launcher''s own session: <Sessions>' -ForEach @(
         @{ Sessions = @(); Runs = $false }, @{ Sessions = @(3); Runs = $true }, @{ Sessions = @(4); Runs = $false }, @{ Sessions = @(4, 3); Runs = $true }
@@ -499,6 +596,8 @@ Describe 'A PC that is too small, on Linux' {
         @{ Tag = '' }, @{ Tag = '<Memory/>' }, @{ Tag = '<Memory RAMSize=""/>' }, @{ Tag = '<Memory RAMSize="x"/>' }, @{ Tag = '<Memory RAMSize="-5"/>' }, @{ Tag = '<Memory RAMSize="0"/>' }
         @{ Tag = '<Memory RAMSize="99999999999999999999"/>' }, @{ Tag = '<Memory RAMSize="4096"/><Memory/>' }, @{ Tag = '<Memory RAMSize="4096" RAMSize="9000"/>' }, @{ Tag = '<!-- <Memory RAMSize="4096"/> -->' }
         @{ Tag = '<Memory RAMSize="4096"' }
+        # A setting that gives the VM another size than RAMSize.
+        @{ Tag = '<Memory RAMSize="4096"/><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="17179869184"/></ExtraData>' }
     ) {
         Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox $Tag) |
             Should -BeExactly 'The launcher cannot read from the .vbox how much memory the VM gets, so it cannot tell whether it fits this PC. Nothing was started.'
@@ -535,6 +634,8 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Invoke-PvmGetHostSize { $script:pc }
         Mock -ModuleName PortableVM Invoke-PvmSetEnvironment {}
         Mock -ModuleName PortableVM Invoke-PvmTestFile { $script:driver }
+        $script:visible = $true
+        Mock -ModuleName PortableVM Invoke-PvmReadSystemFile { if (-not $script:visible) { throw [UnauthorizedAccessException]::new('denied') }; "State:`tS`nUid:`t0`t0`t0`t0`n" } -ParameterFilter { $Path -ceq '/proc/1/status' }
         Mock -ModuleName PortableVM Get-PvmVirtualBoxStorageProblem {}
         Mock -ModuleName PortableVM Get-PvmStartLayout { @{} }
         Mock -ModuleName PortableVM Invoke-PvmGetProcess {}
@@ -569,6 +670,12 @@ Describe 'A VirtualBox start on Linux' {
         & $script:run | Should -BeExactly 'Started'
         $script:program | Should -BeExactly '/usr/lib/virtualbox/VBoxManage'
         $script:order | Should -BeExactly @('write', 'start', 'watch')
+    }
+
+    It 'stops before any write when other users'' processes are hidden, since one could run the VM' {
+        $script:visible = $false
+        Get-TestStop $script:run | Should -BeExactly 'The launcher cannot see every process of this PC, since it hides those of other users, so it cannot tell whether the VM runs already. Nothing was started.'
+        $script:order | Should -BeNullOrEmpty
     }
 
     It 'stops before any write without VirtualBox''s driver' {
@@ -610,6 +717,8 @@ Describe 'A VirtualBox start on Linux' {
         $script:pc.MemoryMB = 5000
         & $script:run | Should -BeExactly 'DryRun'
         $script:order | Should -Not -Contain 'start'
+        Should -Invoke -CommandName Save-PvmFileChange -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $WhatIf }
+        Should -Invoke -CommandName Save-PvmFileChange -ModuleName PortableVM -Times 0 -Exactly -ParameterFilter { -not $WhatIf }
         $text = [IO.File]::ReadAllText($script:log)
         $text | Should -Match 'kernel driver is not loaded'
         $text | Should -Match 'too little memory'
@@ -641,11 +750,33 @@ Describe 'A VirtualBox start on Linux' {
         $secret = 'Failed: /dev/disk/by-id/usb-Synthetic_Stick-0:0, "/dev/sdq" and (/dev/mapper/a-b); /media/bob/Stick/x /run/media/eve/S ' + $script:homes + '/example-mallory/y, /dev/PortableVM-disarmed.'
         Write-PvmLog -Path $script:log -Message $secret
         $text = [IO.File]::ReadAllText($script:log)
-        $text | Should -Match ([regex]::Escape('Failed: <device>, "<device>" and (<device>); <mounts>/Stick/x <mounts>/S <home>/y, /dev/PortableVM-disarmed.'))
+        $text | Should -Match ([regex]::Escape('Failed: <device>, "<device>" and (<device>); <mounts> <mounts> <home>, /dev/PortableVM-disarmed.'))
         $text | Should -Not -Match 'Synthetic|sdq|bob|eve|mallory'
         # What the launcher shows is not changed.
         $script:started = @{ ExitCode = 1; Output = $secret }
         Get-TestStop $script:run | Should -BeLike '*/dev/disk/by-id/usb-Synthetic_Stick-0:0*'
+    }
+
+    It 'keeps <Text> out of the log' -ForEach @(
+        @{ Text = '/tmp/.vbox-bob-ipc/lock'; Shown = '<ipc>/lock' }
+        @{ Text = "$script:homes/EXAMPLE/bob/x"; Shown = '<home>' }
+        @{ Text = '/mnt/bob/x'; Shown = '<mounts>' }
+        @{ Text = '/dev/PortableVM-disarmed-SER123'; Shown = '<device>' }
+        @{ Text = '/dev/PortableVM-disarmed.SER123'; Shown = '<device>' }
+        @{ Text = '"/dev/PortableVM-disarmed"'; Shown = '"/dev/PortableVM-disarmed"' }
+        @{ Text = 'a b'; Shown = 'a b' }
+    ) {
+        InModuleScope PortableVM { $script:PvmLogPlace = @() }
+        Write-PvmLog -Path $script:log -Message "x $Text y"
+        [IO.File]::ReadAllText($script:log) | Should -Match ([regex]::Escape("x $Shown y"))
+    }
+
+    It 'keeps the user''s own name out of the log where it stands alone' {
+        InModuleScope PortableVM { $script:PvmLogPlace = @() }
+        $user = [Environment]::UserName
+        Write-PvmLog -Path $script:log -Message "x $user, '$user' $($user)x y"
+        $text = [IO.File]::ReadAllText($script:log)
+        if ($user.Length -ge 3) { $text | Should -Match ([regex]::Escape("x <user>, '<user>' $($user)x y")) } else { $text | Should -Match ([regex]::Escape("x $user,")) }
     }
 
     It 'leaves the log on Windows as it is' {
@@ -680,12 +811,14 @@ Describe 'The running Linux' -Tag 'LinuxOnly' {
     }
 
     It 'shows the user''s own process in a session of its own, and not once it has ended' {
-        # A copy with a name of its own, so that nothing else on this system counts.
+        # A copy with a name of its own, so that nothing else on this system counts. Not of sleep, which
+        # can be one program of many names that goes by its own.
         $program = Join-Path $script:scratch 'pvmsleeper'
-        [IO.File]::Copy('/usr/bin/sleep', $program)
+        [IO.File]::Copy('/usr/bin/perl', $program)
         chmod 755 $program
+        [IO.File]::WriteAllText("$script:scratch/sleep.pl", "sleep 60;`n")
         Invoke-PvmTestProcess -Name 'pvmsleeper' | Should -BeFalse
-        $process = Start-Process -FilePath '/usr/bin/setsid' -ArgumentList $program, '60' -PassThru
+        $process = Start-Process -FilePath '/usr/bin/setsid' -ArgumentList $program, "$script:scratch/sleep.pl" -PassThru
         try {
             for ($try = 0; $try -lt 50 -and -not (Get-Process -Name 'pvmsleeper' -ErrorAction SilentlyContinue); $try++) { Start-Sleep -Milliseconds 100 }
             $sleeper = Get-Process -Name 'pvmsleeper'
@@ -743,10 +876,22 @@ Describe 'The running Linux' -Tag 'LinuxOnly' {
         $plain.Target | Should -BeExactly ''
         (Invoke-PvmGetLink -Path "$folder/none").There | Should -BeFalse
         (Invoke-PvmGetLink -Path $folder).There | Should -BeTrue
+        (Invoke-PvmGetLink -Path $folder).Folder | Should -BeTrue
+        $plain.Folder | Should -BeFalse
         # Its files are the user's own, so it is not trusted.
         $result = Test-PvmTrustedProgram -VirtualBoxDir $folder
         $result.Trusted | Should -BeFalse
         $result.Why | Should -Match 'does not belong to root|can be written by others than root'
+    }
+
+    It 'is not trusted with a folder that cannot be read' {
+        $folder = Join-Path $script:scratch 'closed'
+        $null = [IO.Directory]::CreateDirectory("$folder/inner")
+        chmod 000 "$folder/inner"
+        try {
+            { Invoke-PvmGetProgramFile -Path $folder } | Should -Throw
+            { Invoke-PvmGetLink -Path "$folder/inner/a" } | Should -Throw
+        } finally { chmod 755 "$folder/inner" }
     }
 
     It 'has a folder of root with links, whose every step can be told' {
