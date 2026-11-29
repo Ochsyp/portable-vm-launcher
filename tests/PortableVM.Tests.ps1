@@ -4439,7 +4439,7 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
         It 'says the same, with the cause, when the disk file goes while it is written' {
             $script:checks = 0
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:checks -lt 2 }
-            # The read that compares the file before the swap comes after the disarm's copies.
+            # The swap of the disarm, which comes after the watch; the arm's goes as always.
             Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Delete($Temp); [IO.File]::Delete($Path); throw [IO.FileNotFoundException]::new('Could not find file.') } -ParameterFilter { $Path -eq $script:stick.VMwareDisk -and $script:checks -ge 2 }
             Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old) }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
