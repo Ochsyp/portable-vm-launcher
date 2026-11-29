@@ -15,7 +15,8 @@
 # matches it, such as -Filter '*example*', and -Tag or -ExcludeTag runs only, or all but, the
 # tests with one of those tags. WindowsOnly marks a test that needs Windows; DesktopOnly and
 # CoreOnly mark the cases of one edition of PowerShell, and each edition leaves out the other's.
-# LoopDisk marks the tests on the test disks that ci/system makes, which run only there.
+# LoopDisk marks the tests on the test disks that ci/system makes, which run only there, and
+# LinuxOnly those that read the running Linux.
 # -FailOnSkip, which CI sets, fails the run on any skipped test; locally a test may skip, as one
 # does while a VM runs on the PC. Exits 0 when nothing fails, else 1.
 
@@ -102,7 +103,7 @@ try {
         if ($Tag) { $config.Filter.Tag = $Tag }
         # Each edition of PowerShell leaves out the other edition's cases.
         $otherEdition = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'CoreOnly' } else { 'DesktopOnly' }
-        $config.Filter.ExcludeTag = @(@($ExcludeTag | Where-Object { $_ }) + $otherEdition + $(if (-not $env:PVM_LOOP_DISK) { 'LoopDisk' }))
+        $config.Filter.ExcludeTag = @(@($ExcludeTag | Where-Object { $_ }) + $otherEdition + $(if (-not $env:PVM_LOOP_DISK) { 'LoopDisk' }) + $(if (-not [IO.File]::Exists('/proc/self/status')) { 'LinuxOnly' }))
         # Splatted, since the analyzer's 5.1 profile knows only the in-box Pester 3.4, whose Invoke-Pester has no -Configuration.
         $pesterArguments = @{ Configuration = $config }
         $previousTestFlag = $env:PVM_TEST
