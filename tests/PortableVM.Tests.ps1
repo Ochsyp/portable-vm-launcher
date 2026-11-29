@@ -5828,7 +5828,7 @@ Describe 'An old version of a backup copy that goes by itself' {
             param([scriptblock]$Run)
             try { $null = & $Run; '' } catch { $stop = Get-PvmStopMessage -ErrorRecord $_; if ($stop) { $stop } else { "ERROR $_" } }
         }
-        function Get-TestBytes { param([string]$Text) , [Text.Encoding]::GetEncoding(28591).GetBytes($Text) }
+        function Get-TestByteArray { param([string]$Text) , [Text.Encoding]::GetEncoding(28591).GetBytes($Text) }
         $script:armedText = { Get-TestStickDescriptorText }
         $script:disarmedText = { (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed') }
         $script:noteFor = { param($name) "Note: the old version of $name could not be removed at first, but is gone now" }
@@ -5847,7 +5847,7 @@ Describe 'An old version of a backup copy that goes by itself' {
                 param([string]$Old = (& $script:armedText), [string]$New = (& $script:disarmedText), [bool]$Disarm = $true)
                 Write-TestFile -Path $script:file -Text $Old
                 Write-TestFile -Path $script:copy -Text 'before'
-                [pscustomobject]@{ Path = $script:file; Old = (Get-TestBytes $Old); New = (Get-TestBytes $New); FirstBackup = (Join-Path $script:folder 'backups\stick.vmdk.orig'); PreviousBackup = $script:copy; Disarm = $Disarm; Action = 'x' }
+                [pscustomobject]@{ Path = $script:file; Old = (Get-TestByteArray $Old); New = (Get-TestByteArray $New); FirstBackup = (Join-Path $script:folder 'backups\stick.vmdk.orig'); PreviousBackup = $script:copy; Disarm = $Disarm; Action = 'x' }
             }
         }
 
@@ -5930,11 +5930,22 @@ Describe 'An old version of a backup copy that goes by itself' {
             Write-TestFile -Path $script:copy -Text 'written'
             Set-TestLateCopy
             if (-not $Gone) { $script:after = {} }
-            Restore-PvmPreviousCopy -Previous ([pscustomobject]@{ Replaced = (Get-TestBytes 'before'); Written = (Get-TestBytes 'written') }) -BackupPath $script:copy -LogPath $script:log
+            Restore-PvmPreviousCopy -Previous ([pscustomobject]@{ Replaced = (Get-TestByteArray 'before'); Written = (Get-TestByteArray 'written') }) -BackupPath $script:copy -LogPath $script:log
             [IO.File]::ReadAllText($script:copy) | Should -BeExactly 'before'
             $lines = @(Get-TestLog -Path $script:log)
             if ($Gone) { $lines | Should -BeExactly @(& $script:noteFor 'stick.vmdk.previous.orig') }
             else { $lines.Count | Should -Be 1; $lines[0] | Should -BeLike 'Note: *.pvm-old could not be removed after the copy was put back; the next start stops at it and names the step to take.' }
+        }
+
+        It 'promises no step after a copy is put back when none is there: <Case>' -ForEach @(
+            @{ Case = 'the copy differs'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::AppendAllText($script:copy, ' ') } }
+            @{ Case = 'the copy is gone'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::Delete($script:copy) } }
+        ) {
+            Write-TestFile -Path $script:copy -Text 'written'
+            Set-TestLateCopy
+            $script:after = $Set
+            Restore-PvmPreviousCopy -Previous ([pscustomobject]@{ Replaced = (Get-TestByteArray 'before'); Written = (Get-TestByteArray 'written') }) -BackupPath $script:copy -LogPath $script:log
+            @(Get-TestLog -Path $script:log) | Should -BeExactly @("Note: $script:copy could not be put back as it was before the failed rewrite, because its version before could not be removed from beside it.")
         }
 
         It 'writes no note when the old version goes as always' {
