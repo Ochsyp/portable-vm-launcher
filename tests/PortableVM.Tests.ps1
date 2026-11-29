@@ -5802,3 +5802,216 @@ Describe 'An old version that goes by itself' {
         }
     }
 }
+
+Describe 'An old version of a backup copy that goes by itself' {
+    BeforeAll {
+        # Let the removal of the old version of $script:copy fail three times while $script:on is set,
+        # then run $script:after, as when the program that held it did something.
+        function Set-TestLateCopy {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper that sets mocks only.')]
+            param()
+            $script:tries = 0
+            $script:on = $true
+            $script:after = { [IO.File]::Delete("$script:copy.pvm-old") }
+            Mock -ModuleName PortableVM Invoke-PvmSleep {}
+            Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+                if ($script:on -and $Path -eq "$script:copy.pvm-old") {
+                    $script:tries++
+                    if ($script:tries -eq 3) { & $script:after }
+                    throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+                }
+                [IO.File]::Delete($Path)
+            }
+        }
+        # Return the stop's message, or the error's own, of the script block $Run, '' when it throws none.
+        function Get-TestThrown {
+            param([scriptblock]$Run)
+            try { $null = & $Run; '' } catch { $stop = Get-PvmStopMessage -ErrorRecord $_; if ($stop) { $stop } else { "ERROR $_" } }
+        }
+        function Get-TestBytes { param([string]$Text) , [Text.Encoding]::GetEncoding(28591).GetBytes($Text) }
+        $script:armedText = { Get-TestStickDescriptorText }
+        $script:disarmedText = { (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed') }
+        $script:noteFor = { param($name) "Note: the old version of $name could not be removed at first, but is gone now" }
+        $script:mainText = "The launcher could not write the copy *, because its version before could not be removed from beside it, so it did not rewrite *. Nothing was started."
+    }
+
+    Context 'in a write' {
+        BeforeEach {
+            $script:folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+            $script:file = Join-Path $script:folder 'stick.vmdk'
+            $script:copy = Join-Path $script:folder 'backups\stick.vmdk.previous.orig'
+            $script:log = Join-Path $script:folder 'l.log'
+            Mock -ModuleName PortableVM Write-Host {}
+            function New-TestCopyChange {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object for a test.')]
+                param([string]$Old = (& $script:armedText), [string]$New = (& $script:disarmedText), [bool]$Disarm = $true)
+                Write-TestFile -Path $script:file -Text $Old
+                Write-TestFile -Path $script:copy -Text 'before'
+                [pscustomobject]@{ Path = $script:file; Old = (Get-TestBytes $Old); New = (Get-TestBytes $New); FirstBackup = (Join-Path $script:folder 'backups\stick.vmdk.orig'); PreviousBackup = $script:copy; Disarm = $Disarm; Action = 'x' }
+            }
+        }
+
+        It 'goes on with a note, and the copy holds the version before: <Case>' -ForEach @(
+            @{ Case = 'a disarm'; Old = { & $script:armedText }; New = { & $script:disarmedText }; Disarm = $true; Copy = { & $script:disarmedText } }
+            @{ Case = 'an arm'; Old = { & $script:disarmedText }; New = { & $script:armedText }; Disarm = $true; Copy = { & $script:disarmedText } }
+            @{ Case = 'a .vmx'; Old = { Get-TestVmxText }; New = { Get-TestVmxText -Add 'a = "b"' }; Disarm = $false; Copy = { Get-TestVmxText } }
+            @{ Case = 'a .vbox'; Old = { '<VirtualBox a="0"/>' }; New = { '<VirtualBox a="1"/>' }; Disarm = $false; Copy = { '<VirtualBox a="0"/>' } }
+        ) {
+            $change = New-TestCopyChange -Old (& $Old) -New (& $New) -Disarm $Disarm
+            Set-TestLateCopy
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeExactly ''
+            $script:tries | Should -Be 3
+            [IO.File]::ReadAllText($script:file) | Should -BeExactly (& $New)
+            [IO.File]::ReadAllText($script:copy) | Should -BeExactly (& $Copy)
+            @(Get-TestLog -Path $script:log) | Should -BeExactly @(& $script:noteFor 'stick.vmdk.previous.orig')
+            @(Get-ChildItem -LiteralPath $script:folder -Recurse -File | Where-Object { $_.Name -like '*.pvm-*' }) | Should -BeNullOrEmpty
+        }
+
+        It 'returns what it replaced and wrote, so that a rewrite that fails then puts the copy before back' {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            # The file itself cannot be rewritten after that.
+            Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old) }
+            Mock -ModuleName PortableVM Switch-PvmFile { $script:on = $false; throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020) } -ParameterFilter { $Path -eq $script:file }
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeLike 'The launcher could not rewrite *; the file is unchanged. Nothing was started.'
+            [IO.File]::ReadAllText($script:copy) | Should -BeExactly 'before'
+            [IO.File]::ReadAllText($script:file) | Should -BeExactly (& $script:armedText)
+        }
+
+        It 'does not go on when <Case>' -ForEach @(
+            @{ Case = 'it is still there'; Set = {}; Expect = 'A write of *stick.vmdk.previous.orig did not finish.*Nothing was started.' }
+            @{ Case = 'a .pvm-tmp is there'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::WriteAllText("$script:copy.pvm-tmp", 'x') }; Expect = 'A write of *stick.vmdk.previous.orig did not finish.*Nothing was started.' }
+            @{ Case = 'the copy differs by one byte'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::AppendAllText($script:copy, ' ') }; Expect = $null }
+            @{ Case = 'the copy is gone too'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::Delete($script:copy) }; Expect = $null }
+            @{ Case = 'the copy is the old version again'; Set = { [IO.File]::Delete($script:copy); [IO.File]::Move("$script:copy.pvm-old", $script:copy) }; Expect = $null }
+        ) {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            $script:after = $Set
+            $thrown = Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log }
+            $thrown | Should -BeLike $(if ($Expect) { $Expect } else { $script:mainText })
+            $thrown | Should -Not -BeLike '*Cannot bind*'
+            # The file itself is not rewritten.
+            [IO.File]::ReadAllText($script:file) | Should -BeExactly (& $script:armedText)
+            if (Test-Path -LiteralPath $script:log) { [IO.File]::ReadAllText($script:log) | Should -Not -Match 'is gone now|Cannot bind' }
+        }
+
+        It 'does not go on when the folder <Case>' -ForEach @(
+            @{ Case = 'still lists it'; Names = @('stick.vmdk.previous.orig', 'stick.vmdk.previous.orig.pvm-old') }
+            @{ Case = 'still lists it in other letters'; Names = @('STICK.VMDK.PREVIOUS.ORIG.PVM-OLD') }
+            @{ Case = 'cannot be listed'; Names = $null }
+        ) {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            $script:names = $Names
+            Mock -ModuleName PortableVM Get-PvmFolderName { if ($null -eq $script:names) { throw [IO.IOException]::new('The device is not ready.', [int]0x80070015) }; $script:names }
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeLike $script:mainText
+            [IO.File]::ReadAllText($script:file) | Should -BeExactly (& $script:armedText)
+        }
+
+        It 'does not go on when the copy cannot be read' -Tag 'WindowsOnly' {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            $script:held = $null
+            $script:after = { [IO.File]::Delete("$script:copy.pvm-old"); $script:held = [IO.File]::Open($script:copy, 'Open', 'Read', 'None') }
+            try { $thrown = Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } } finally { if ($script:held) { $script:held.Dispose() } }
+            $thrown | Should -BeLike $script:mainText
+        }
+
+        It 'names the step when it goes only while the launcher looks' {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            $script:after = {}
+            Mock -ModuleName PortableVM Test-PvmWriteDone { $false }
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeLike 'A write of *stick.vmdk.previous.orig did not finish.*Nothing was started.'
+        }
+
+        It 'logs a true note after a copy is put back: gone <Gone>' -ForEach @(@{ Gone = $true }, @{ Gone = $false }) {
+            Write-TestFile -Path $script:copy -Text 'written'
+            Set-TestLateCopy
+            if (-not $Gone) { $script:after = {} }
+            Restore-PvmPreviousCopy -Previous ([pscustomobject]@{ Replaced = (Get-TestBytes 'before'); Written = (Get-TestBytes 'written') }) -BackupPath $script:copy -LogPath $script:log
+            [IO.File]::ReadAllText($script:copy) | Should -BeExactly 'before'
+            $lines = @(Get-TestLog -Path $script:log)
+            if ($Gone) { $lines | Should -BeExactly @(& $script:noteFor 'stick.vmdk.previous.orig') }
+            else { $lines.Count | Should -Be 1; $lines[0] | Should -BeLike 'Note: *.pvm-old could not be removed after the copy was put back; the next start stops at it and names the step to take.' }
+        }
+
+        It 'writes no note when the old version goes as always' {
+            $change = New-TestCopyChange
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeExactly ''
+            Test-Path -LiteralPath $script:log | Should -BeFalse
+            [IO.File]::ReadAllText($script:copy) | Should -BeExactly (& $script:disarmedText)
+        }
+    }
+
+    Context 'in a run' -Tag 'WindowsOnly' {
+        AfterEach { if ($script:stick) { Remove-Item -LiteralPath $script:stick.Root -Recurse -Force -ErrorAction SilentlyContinue } }
+
+        It 'goes on in <Program>, <When>, with the right copy and no internal text' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') {
+                foreach ($when in 'at the arm', 'at the disarm', 'after a failed start', 'after a VM that did not start') { @{ Program = $program; When = $when } }
+            }
+        ) {
+            $script:stick = Initialize-TestStick -Name "copy-$Program"
+            Set-TestPc -Stick $script:stick -Installed $Program
+            Mock -ModuleName PortableVM Wait-PvmProcessExit {}
+            $script:disk = if ($Program -eq 'VMware') { $script:stick.VMwareDisk } else { $script:stick.VirtualBoxDisk }
+            $script:copy = Join-Path $script:stick.Backups ($script:disk.Substring($script:stick.Root.Length + 1) + '.previous.orig')
+            Write-TestFile -Path $script:copy -Text 'an older version'
+            Set-TestLateCopy
+            $script:on = $When -eq 'at the arm'
+            $script:checks = 0
+            $script:when = $When
+            Mock -ModuleName PortableVM Test-PvmVmRunning {
+                $script:checks++
+                if ($script:when -eq 'after a VM that did not start') { $script:on = $true; return $false }
+                if ($script:when -eq 'at the arm') { $script:on = $false }
+                if ($script:checks -ge 2 -and $script:when -eq 'at the disarm') { $script:on = $true }
+                $script:checks -lt 2
+            }
+            if ($When -eq 'after a failed start') {
+                if ($Program -eq 'VMware') { Mock -ModuleName PortableVM Invoke-PvmStartProcess { $script:on = $true; throw [ComponentModel.Win32Exception]::new(2) } }
+                else { Mock -ModuleName PortableVM Invoke-PvmNative { $script:on = $true; [pscustomobject]@{ ExitCode = 1; Output = 'VBoxManage: error: no luck' } } -ParameterFilter { $ArgumentList[0] -eq 'startvm' } }
+            }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $script:tries | Should -Be 3
+            $log = @(Get-TestLog -Path $script:stick.Log)
+            if ($When -like 'at the *') {
+                $result.ExitCode | Should -Be 0 -Because $result.Message
+                $result.Message | Should -BeExactly ''
+                @($log | Where-Object { $_ -like 'STOPPED: *' }) | Should -BeNullOrEmpty
+            } else {
+                $result.ExitCode | Should -Be 1
+                $result.Message | Should -Not -BeLike '*names the stick''s disk now*'
+                if ($When -eq 'after a VM that did not start') { $result.Message | Should -BeLike "The VM did not start in $Program within 60 s, so the launcher pointed its disk file away from the stick again.*" }
+            }
+            "$($result.Message) $($log -join ' ')" | Should -Not -Match 'Cannot bind|could not be pointed away'
+            @($log | Where-Object { $_ -ceq (& $script:noteFor 'stick.vmdk.previous.orig') }).Count | Should -Be 1
+            @($log | Where-Object { $_ -ceq 'stick.vmdk: pointed away from the stick' }).Count | Should -Be 1
+            [IO.File]::ReadAllText($script:disk) | Should -Match 'PortableVM-disarmed'
+            [IO.File]::ReadAllText($script:disk) | Should -Not -Match 'PhysicalDrive'
+            $kept = [IO.File]::ReadAllText($script:copy)
+            $kept | Should -Match 'PortableVM-disarmed'
+            $kept | Should -Not -Match 'an older version'
+        }
+
+        It 'says of a disk file that stays armed that it is, in plain words, when the copy''s old version is not gone' {
+            $script:stick = Initialize-TestStick -Name 'copy-stays'
+            Set-TestPc -Stick $script:stick -Installed 'VMware'
+            $script:copy = Join-Path $script:stick.Backups 'VMware\stick.vmdk.previous.orig'
+            Set-TestLateCopy
+            $script:on = $false
+            $script:checks = 0
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -ge 2) { $script:on = $true }; $script:checks -lt 2 }
+            Mock -ModuleName PortableVM Get-PvmFolderName { throw [IO.IOException]::new('The device is not ready.', [int]0x80070015) }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeLike ('The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it still names the stick''s disk. The next start sets it right.' +
+                "`n`nThe launcher could not write the copy *, because its version before could not be removed from beside it, so it did not rewrite *stick.vmdk.")
+            [IO.File]::ReadAllText($script:stick.VMwareDisk) | Should -Match 'PhysicalDrive3'
+            "$($result.Message) $(@(Get-TestLog -Path $script:stick.Log) -join ' ')" | Should -Not -Match 'Cannot bind|stick\.vmdk: pointed away'
+        }
+    }
+}
+

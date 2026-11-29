@@ -1206,6 +1206,48 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         [IO.File]::ReadAllText("$copy.pvm-old") | Should -BeLike '*"\\.\PhysicalDrive1"*'
     }
 
+    It 'goes on when the armed version of a copy it disarmed went by itself after the tries' {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        $script:tries = 0
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+            $script:tries++
+            if ($script:tries -eq 3) { [IO.File]::Delete($Path) }
+            throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+        } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings
+        $result.Applied | Should -BeTrue
+        $script:tries | Should -Be 3
+        [IO.File]::ReadAllText((Join-Path $script:legacy 'VMware\stick.vmdk.orig')) | Should -BeExactly (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
+        Join-Path $script:legacy 'VMware\stick.vmdk.orig.pvm-old' | Should -Not -Exist
+    }
+
+    It 'stops in plain words when that version went but the copy <Case>' -ForEach @(
+        @{ Case = 'is not as written'; Set = { [IO.File]::AppendAllText($script:held, ' ') } }
+        @{ Case = 'is gone too'; Set = { [IO.File]::Delete($script:held) } }
+        @{ Case = 'is the armed version again'; Set = { [IO.File]::WriteAllText($script:held, (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')) } }
+    ) {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        $script:tries = 0
+        $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
+        $script:set = $Set
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+            $script:tries++
+            if ($script:tries -eq 3) { [IO.File]::Delete($Path); & $script:set }
+            throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+        } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
+        $thrown = try { $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } catch { $_ }
+        $thrown.Exception.Message | Should -BeLike ('The migration stopped part way, but the launcher in Launcher still works with Launcher\settings.psd1. Run the same command again to finish it. ' +
+            'Cause: A copy was disarmed, but its armed version could not be removed from beside it (-Verbose shows the details).')
+        $thrown.Exception.Message | Should -Not -BeLike '*Cannot bind*'
+        $thrown.Exception.Message.Contains($script:target) | Should -BeFalse
+    }
+
     It 'keeps LauncherData''s settings and names on a resume and finishes, <Case>' -ForEach @(
         @{ Case = 'with the same name given again'; Extra = @{ GuestName = 'Test OS' } }
         @{ Case = 'without names'; Extra = @{} }
@@ -1670,6 +1712,7 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended, so the launcher pointed it away once more'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'Note: the old version of stick.vmdk could not be removed at first, but is gone now'; Kind = 'note: an old version of a file went late' }
+        @{ Message = 'Note: the old version of stick.vmdk.previous.orig could not be removed at first, but is gone now'; Kind = 'note: an old version of a file went late' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: it holds a disk line that the launcher cannot read'; Kind = 'note: a disk file could not be pointed away from the stick' }
         @{ Message = 'Note: stick.vmdk is pointed away from the stick, but a write of it did not finish: x'; Kind = 'note: a disk file is pointed away, but its write did not finish' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: Access to the path is denied.'; Kind = 'note: a disk file could not be pointed away from the stick' }
