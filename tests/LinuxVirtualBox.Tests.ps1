@@ -70,6 +70,7 @@ Describe 'The Linux adapters' {
         @{ Name = 'Invoke-PvmTestFile'; Call = { Invoke-PvmTestFile -Path '/dev/none' } }
         @{ Name = 'Invoke-PvmReadSystemFile'; Call = { Invoke-PvmReadSystemFile -Path '/proc/meminfo' } }
         @{ Name = 'Invoke-PvmGetProgramFile'; Call = { Invoke-PvmGetProgramFile -Path '/usr/lib/none' } }
+        @{ Name = 'Invoke-PvmGetLink'; Call = { Invoke-PvmGetLink -Path '/usr/lib/none' } }
     ) {
         $Call | Should -Throw -ExpectedMessage "$Name reached this PC during a test; mock it."
     }
@@ -111,12 +112,14 @@ Describe 'VirtualBox on Linux' {
 
     Context 'is trusted' {
         BeforeEach {
-            # The folder's entries: path, and the target of a link.
-            $script:entries = @($script:programs | ForEach-Object { [pscustomobject]@{ Path = "$script:dir/$_"; IsLink = $false; Target = '' } }) +
-            @([pscustomobject]@{ Path = "$script:dir/VBoxRT.so"; IsLink = $false; Target = '' }, [pscustomobject]@{ Path = "$script:dir/components"; IsLink = $false; Target = '' },
-                [pscustomobject]@{ Path = "$script:dir/components/VBoxC.so"; IsLink = $false; Target = '' })
-            $script:resolved = $script:dir
-            Mock -ModuleName PortableVM Invoke-PvmGetProgramFile { [pscustomobject]@{ Folder = $script:resolved; Entries = $script:entries } }
+            # The folder's entries, and what is a link to where. Every other path is there and is no link.
+            $script:entries = @($script:programs | ForEach-Object { [pscustomobject]@{ Path = "$script:dir/$_"; IsLink = $false } }) +
+            @('VBoxRT.so', 'components', 'components/VBoxC.so' | ForEach-Object { [pscustomobject]@{ Path = "$script:dir/$_"; IsLink = $false } })
+            $script:links = @{}
+            $script:missing = @()
+            Mock -ModuleName PortableVM Invoke-PvmGetProgramFile { if ($Path -cne $script:listed) { throw "Not asked for: $Path" }; $script:entries }
+            $script:listed = $script:dir
+            Mock -ModuleName PortableVM Invoke-PvmGetLink { [pscustomobject]@{ There = $script:missing -cnotcontains $Path; Target = "$($script:links[$Path])" } }
             # What stat says, with $script:odd for some of the paths.
             $script:odd = @{ "$script:dir/VirtualBoxVM" = '0 6755'; "$script:dir/VBoxHeadless" = '0 6755' }
             $script:statExit = 0
@@ -168,22 +171,48 @@ Describe 'VirtualBox on Linux' {
             $result.Why | Should -BeExactly "$Program is missing"
         }
 
-        It 'by the target of a link, and the folders above it: <Target>, <Odd>' -ForEach @(
-            @{ Target = '/usr/share/virtualbox/nls'; Odd = ''; Stat = ''; Trusted = $true }
-            @{ Target = "$script:homes/example-user/VBoxRT.so"; Odd = "$script:homes/example-user"; Stat = '1000 755'; Trusted = $false }
-            @{ Target = "$script:homes/example-user/VBoxRT.so"; Odd = "$script:homes/example-user/VBoxRT.so"; Stat = '1000 755'; Trusted = $false }
-            @{ Target = '/srv/a/b'; Odd = '/srv'; Stat = '0 777'; Trusted = $false }
+        It 'by every step of a link: <Links>, <Odd>' -ForEach @(
+            @{ Links = @{ link = '/usr/share/virtualbox/nls' }; Odd = ''; Stat = ''; Why = '' }
+            @{ Links = @{ link = '../../share/nls' }; Odd = '/usr/share/nls'; Stat = '1000 755'; Why = '/usr/share/nls does not belong to root' }
+            @{ Links = @{ link = './VBoxRT.so' }; Odd = ''; Stat = ''; Why = '' }
+            @{ Links = @{ link = '/srv/a/b' }; Odd = '/srv'; Stat = '0 777'; Why = '/srv can be written by others than root' }
+            @{ Links = @{ link = "$script:homes/example-user/a.so" }; Odd = "$script:homes/example-user"; Stat = '1000 755'; Why = "$script:homes/example-user does not belong to root" }
+            # A link to a link: whoever may change the second one decides where the first one leads.
+            @{ Links = @{ link = '/srv/second'; '/srv/second' = '/usr/share/nls' }; Odd = '/srv'; Stat = '1000 755'; Why = '/srv does not belong to root' }
+            # A folder on the way that is a link itself, as /lib is on a Debian-based Linux.
+            @{ Links = @{ link = '/lib/x/y'; '/lib' = 'usr/lib' }; Odd = ''; Stat = ''; Why = '' }
+            @{ Links = @{ link = '/lib/x/y'; '/lib' = 'usr/lib' }; Odd = '/usr/lib/x'; Stat = '0 775'; Why = '/usr/lib/x can be written by others than root' }
+            @{ Links = @{ link = '/srv/x/y'; '/srv' = '/data/srv' }; Odd = '/data'; Stat = '1000 755'; Why = '/data does not belong to root' }
         ) {
-            $script:entries += [pscustomobject]@{ Path = "$script:dir/link"; IsLink = $true; Target = $Target }
+            $script:entries += [pscustomobject]@{ Path = "$script:dir/link"; IsLink = $true }
+            foreach ($key in $Links.Keys) { $script:links[$(if ($key -ceq 'link') { "$script:dir/link" } else { $key })] = $Links[$key] }
             if ($Odd) { $script:odd[$Odd] = $Stat }
             # The rights of a link itself say nothing.
-            $script:odd["$script:dir/link"] = '0 777'
-            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Trusted | Should -Be $Trusted
+            foreach ($key in $script:links.Keys) { $script:odd[$key] = '1000 777' }
+            $result = Test-PvmTrustedProgram -VirtualBoxDir $script:dir
+            $result.Why | Should -BeExactly $Why
+            $result.Trusted | Should -Be (-not $Why)
+        }
+
+        It 'never by links in a ring' {
+            $script:entries += [pscustomobject]@{ Path = "$script:dir/link"; IsLink = $true }
+            $script:links["$script:dir/link"] = '/srv/a'
+            $script:links['/srv/a'] = "$script:dir/link"
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly 'the launcher could not read who may change it'
+        }
+
+        It 'by the folders above a link to nothing too, where a file could be put: <Odd>' -ForEach @(@{ Odd = ''; Why = '' }, @{ Odd = '/srv'; Why = '/srv does not belong to root' }) {
+            $script:entries += [pscustomobject]@{ Path = "$script:dir/link"; IsLink = $true }
+            $script:links["$script:dir/link"] = '/srv/none/at/all'
+            $script:missing = @('/srv/none', '/srv/none/at', '/srv/none/at/all')
+            if ($Odd) { $script:odd[$Odd] = '1000 755' }
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly $Why
         }
 
         It 'by the real folder when the folder itself is a link' {
-            $script:resolved = '/srv/vbox'
-            $script:entries = @($script:programs | ForEach-Object { [pscustomobject]@{ Path = "/srv/vbox/$_"; IsLink = $false; Target = '' } })
+            $script:links[$script:dir] = '/srv/vbox'
+            $script:listed = '/srv/vbox'
+            $script:entries = @($script:programs | ForEach-Object { [pscustomobject]@{ Path = "/srv/vbox/$_"; IsLink = $false } })
             (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Trusted | Should -BeTrue
             $script:odd['/srv'] = '1000 755'
             (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly '/srv does not belong to root'
@@ -193,10 +222,17 @@ Describe 'VirtualBox on Linux' {
         }
 
         It 'never with a program that is a link to nothing' {
-            $script:entries = @($script:entries | Where-Object { $_.Path -cne "$script:dir/VBoxSVC" }) + [pscustomobject]@{ Path = "$script:dir/VBoxSVC"; IsLink = $true; Target = '' }
+            $script:entries = @($script:entries | Where-Object { $_.Path -cne "$script:dir/VBoxSVC" }) + [pscustomobject]@{ Path = "$script:dir/VBoxSVC"; IsLink = $true }
+            $script:links["$script:dir/VBoxSVC"] = '/usr/none'
+            $script:missing = @('/usr/none')
             $result = Test-PvmTrustedProgram -VirtualBoxDir $script:dir
             $result.Trusted | Should -BeFalse
             $result.Why | Should -BeExactly 'VBoxSVC is missing'
+        }
+
+        It 'never when its folder is gone' {
+            $script:missing = @($script:dir)
+            (Test-PvmTrustedProgram -VirtualBoxDir $script:dir).Why | Should -BeExactly 'the launcher could not read who may change it'
         }
 
         It 'never when <Case>' -ForEach @(
@@ -340,7 +376,6 @@ Describe 'Processes on Windows' {
     BeforeEach {
         Mock -ModuleName PortableVM Test-PvmWindowsHost { $true }
         Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
-        Mock -ModuleName PortableVM Invoke-PvmReadSystemFile { throw 'Windows has no /proc.' }
         Mock -ModuleName PortableVM Get-Process { [pscustomobject]@{ Id = $PID; SessionId = 3 } } -ParameterFilter { $null -ne $Id }
         Mock -ModuleName PortableVM Get-Process { @($script:sessions | ForEach-Object { [pscustomobject]@{ Id = 7; SessionId = $_ } }) }
         $env:PVM_TEST = '0'
@@ -684,21 +719,42 @@ Describe 'The running Linux' -Tag 'LinuxOnly' {
         $own[0].Path | Should -BeExactly $script:scratch
     }
 
-    It 'lists a folder with its links resolved' {
+    It 'lists a folder with its links, and what they lead to' {
         $folder = Join-Path $script:scratch 'vbox'
         $null = [IO.Directory]::CreateDirectory("$folder/components")
         foreach ($name in $script:programs) { [IO.File]::WriteAllText("$folder/$name", 'x') }
         ln -s /usr/bin/env "$folder/link"
-        ln -s /nowhere/at/all "$folder/broken"
-        ln -s $folder "$script:scratch/to-vbox"
-        $list = Invoke-PvmGetProgramFile -Path "$script:scratch/to-vbox"
-        $list.Folder | Should -BeExactly $folder
-        ($list.Entries | Where-Object { $_.Path -ceq "$folder/link" }).Target | Should -Match '^/usr/'
-        ($list.Entries | Where-Object { $_.Path -ceq "$folder/broken" }).Target | Should -BeExactly ''
-        @($list.Entries | Where-Object { $_.Path -ceq "$folder/VBoxSVC" -and -not $_.IsLink }).Count | Should -Be 1
+        ln -s nowhere/at/all "$folder/broken"
+        ln -s components "$folder/folder-link"
+        # A second name of the same file is no link to it.
+        ln "$folder/VBoxSVC" "$folder/second-name"
+        [IO.File]::WriteAllText("$folder/components/a.so", 'x')
+        $list = @(Invoke-PvmGetProgramFile -Path $folder)
+        @($list | Where-Object { $_.IsLink } | ForEach-Object { $_.Path } | Sort-Object) | Should -BeExactly @("$folder/broken", "$folder/folder-link", "$folder/link")
+        @($list | Where-Object { -not $_.IsLink } | ForEach-Object { $_.Path.Substring($folder.Length + 1) } | Sort-Object) |
+            Should -BeExactly (@($script:programs) + 'components', 'components/a.so', 'second-name' | Sort-Object)
+        (Invoke-PvmGetLink -Path "$folder/link").Target | Should -BeExactly '/usr/bin/env'
+        (Invoke-PvmGetLink -Path "$folder/broken").Target | Should -BeExactly 'nowhere/at/all'
+        (Invoke-PvmGetLink -Path "$folder/broken").There | Should -BeTrue
+        $plain = Invoke-PvmGetLink -Path "$folder/VBoxSVC"
+        $plain.There | Should -BeTrue
+        $plain.Target | Should -BeExactly ''
+        (Invoke-PvmGetLink -Path "$folder/none").There | Should -BeFalse
+        (Invoke-PvmGetLink -Path $folder).There | Should -BeTrue
         # Its files are the user's own, so it is not trusted.
-        $result = Test-PvmTrustedProgram -VirtualBoxDir "$script:scratch/to-vbox"
+        $result = Test-PvmTrustedProgram -VirtualBoxDir $folder
         $result.Trusted | Should -BeFalse
         $result.Why | Should -Match 'does not belong to root|can be written by others than root'
+    }
+
+    It 'has a folder of root with links, whose every step can be told' {
+        # /usr/bin holds links through /etc/alternatives and to other folders, all of root.
+        foreach ($name in @(Get-ChildItem -LiteralPath '/usr/bin' -Force | Where-Object { $_.LinkTarget } | Select-Object -First 40)) {
+            $steps = @(Get-PvmLinuxPathStep -Path $name.FullName)
+            $steps.Count | Should -BeGreaterThan 1
+            $steps | Should -Contain '/usr/bin'
+            # No step is a link itself.
+            @($steps | Where-Object { (Invoke-PvmGetLink -Path $_).Target }) | Should -BeNullOrEmpty
+        }
     }
 }
