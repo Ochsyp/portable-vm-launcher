@@ -5529,7 +5529,8 @@ Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
                 @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`n"; EndName = 'LF'; First = $false; Where = '' }
                 @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`r"; EndName = 'CR'; First = $false; Where = '' }
                 @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = ''; EndName = 'no end'; First = $false; Where = '' }
-                @{ Program = $program; Line = "# x`rRW 9 FLAT \\.\PhysicalDrive3 0"; End = ''; EndName = 'after a CR'; First = $false; Where = '' }
+                @{ Program = $program; Line = "$([char]0xA0)RW 9 FLAT \\.\PhysicalDrive3 0"; End = "`r`n"; EndName = 'after a hard blank'; First = $false; Where = '' }
+                @{ Program = $program; Line = 'RW 1400000 ZE'; End = ''; EndName = 'cut off'; First = $false; Where = '' }
             }
         ) {
             Initialize-TestDiskLine -Program $Program -Line $Line -End $End -First $First
@@ -5568,6 +5569,21 @@ Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
             $result.Message | Should -BeExactly $script:mayText
         }
 
+        It 'is said in one message when another program takes the line out before the launcher says it' {
+            Initialize-TestDiskLine -Program 'VMware'
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:checks -eq 2) { Add-TestDiskLine -Path $script:disk }; $false }
+            $script:taken = $false
+            Mock -ModuleName PortableVM Get-PvmStopMessage { if ($ErrorRecord.Exception.Data['PvmStop']) { $ErrorRecord.Exception.Message } }
+            Mock -ModuleName PortableVM Get-PvmStopMessage {
+                $script:taken = $true
+                [IO.File]::WriteAllText($script:disk, (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed'))
+                'it holds a disk line that the launcher cannot read'
+            } -ParameterFilter { -not $script:taken -and $ErrorRecord.Exception.Message -like '*disk line that the launcher cannot read*' }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $script:taken | Should -BeTrue
+            $result.Message | Should -BeExactly $script:mayText
+        }
+
         It 'is not called pointed away after <Case>: <Program>' -ForEach @(
             foreach ($program in 'VMware', 'VirtualBox') { @{ Program = $program; Case = 'a failed start' }; @{ Program = $program; Case = 'a VM that did not start' } }
         ) {
@@ -5598,6 +5614,9 @@ Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
                     @{ Program = $program; Newline = $newline; Case = "lower case and more blanks, $end"; Text = { param($t) $t.Replace('RW 2500000 FLAT ', " rw  2500000`tflat  ").Replace('RW 1400000 ZERO', 'rw 1400000 zero') } }
                     @{ Program = $program; Newline = $newline; Case = "a byte order mark, $end"; Text = { param($t) [string]::new([char[]](0xEF, 0xBB, 0xBF)) + $t } }
                     @{ Program = $program; Newline = $newline; Case = "a byte order mark before the extents, $end"; Text = { param($t) $at = $t.IndexOf('RW '); [string]::new([char[]](0xEF, 0xBB, 0xBF)) + $t.Substring($at) } }
+                    # As the start reads it: a line ends at LF only, so this is one comment, or one setting.
+                    @{ Program = $program; Newline = $newline; Case = "a comment with a CR and an access in it, $end"; Text = { param($t) $t + "# x`rRW 9 FLAT \\.\PhysicalDrive3 0`n" } }
+                    @{ Program = $program; Newline = $newline; Case = "a setting with a CR and an access in it, $end"; Text = { param($t) $t + "ddb.x = `"a`rRW b`"`n" } }
                     @{ Program = $program; Newline = $newline; Case = "no line end at the end, $end"; Text = { param($t) $t.TrimEnd() } }
                     @{ Program = $program; Newline = $newline; Case = "two raw extents, $end"; Text = { param($t) $t.Replace('RW 1400000 ZERO', 'RW 1400000 FLAT "\\.\PhysicalDrive3" 2500000') } }
                     @{ Program = $program; Newline = $newline; Case = "an extent disarmed before, in other letters, $end"; Text = { param($t) $t.Replace('RW 1400000 ZERO', 'RW 1400000 FLAT "\\.\portablevm-DISARMED" 0') } }
@@ -5727,6 +5746,16 @@ Describe 'An old version that goes by itself' {
             try { $stop = Get-TestLateStop -Change $change } finally { if ($script:held) { $script:held.Dispose() } }
             $stop | Should -BeLike '*could not remove *stick.vmdk.pvm-old after it rewrote *'
             [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly 'before'
+        }
+
+        It 'when it goes only while the launcher looks, with its step' {
+            $script:after = {}
+            $change = New-TestLateChange -Old (& $script:armedText) -New (& $script:disarmedText) -Disarm $true
+            Set-TestLateOld
+            # It goes right after a look that found it there.
+            Mock -ModuleName PortableVM Test-PvmWriteDone { [IO.File]::Delete("$script:target.pvm-old"); $false }
+            Get-TestLateStop -Change $change | Should -BeLike '*remove stick.vmdk.pvm-old, which names the stick''s disk*'
+            [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly (& $script:disarmedText)
         }
 
         It 'when the folder still lists <Case>, though it cannot be opened' -ForEach @(
