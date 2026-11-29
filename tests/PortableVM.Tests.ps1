@@ -5519,28 +5519,20 @@ Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
     AfterEach { if ($script:stick) { Remove-Item -LiteralPath $script:stick.Root -Recurse -Force -ErrorAction SilentlyContinue } }
 
     Context 'beside a normal one' {
-        It 'stops after the VM''s end, and the log never says that the file is pointed away: <Program>, <Line>' -ForEach @(
+        It 'stops after the VM''s end, and the log never says that the file is pointed away: <Program>, <Line>, <EndName><Where>' -ForEach @(
             foreach ($program in 'VMware', 'VirtualBox') {
-                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0' }
-                @{ Program = $program; Line = 'RW 9 VMFSRAW "\\.\PhysicalDrive3" 0' }
-                @{ Program = $program; Line = 'RW 9 FLAT "\\.\PhysicalDrive3" 0 x' }
-                @{ Program = $program; Line = 'rw 9 flat \\.\PhysicalDrive3 0' }
-                @{ Program = $program; Line = "`t RdOnly 9 VMFS `"a`"" }
-                @{ Program = $program; Line = 'NOACCESS 9 SPARSE "a"' }
-                @{ Program = $program; Line = 'RW 9 ZERO "\\.\PhysicalDrive3"' }
-                @{ Program = $program; Line = 'RW 9 FLAT "//./PhysicalDrive3" 0' }
-                @{ Program = $program; Line = 'RW' }
-                @{ Program = $program; Line = "`fRW 9 FLAT \\.\PhysicalDrive3 0" }
-                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; First = $true }
-                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`n" }
-                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`r" }
-                @{ Program = $program; Line = "# x`rRW 9 FLAT \\.\PhysicalDrive3 0"; End = '' }
+                foreach ($line in 'RW 9 FLAT \\.\PhysicalDrive3 0', 'RW 9 VMFSRAW "\\.\PhysicalDrive3" 0', 'RW 9 FLAT "\\.\PhysicalDrive3" 0 x', 'rw 9 flat \\.\PhysicalDrive3 0', "`t RdOnly 9 VMFS `"a`"",
+                    'NOACCESS 9 SPARSE "a"', 'RW 9 ZERO "\\.\PhysicalDrive3"', 'RW 9 FLAT "//./PhysicalDrive3" 0', 'RW 9 FLAT "" 0', 'RW', "`fRW 9 FLAT \\.\PhysicalDrive3 0") {
+                    @{ Program = $program; Line = $line; End = "`r`n"; EndName = 'CRLF'; First = $false; Where = '' }
+                }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`r`n"; EndName = 'CRLF'; First = $true; Where = ', first' }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`n"; EndName = 'LF'; First = $false; Where = '' }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`r"; EndName = 'CR'; First = $false; Where = '' }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = ''; EndName = 'no end'; First = $false; Where = '' }
+                @{ Program = $program; Line = "# x`rRW 9 FLAT \\.\PhysicalDrive3 0"; End = ''; EndName = 'after a CR'; First = $false; Where = '' }
             }
         ) {
-            $more = @{}
-            if ($null -ne $End) { $more.End = $End }
-            if ($First) { $more.First = $true }
-            Initialize-TestDiskLine -Program $Program -Line $Line @more
+            Initialize-TestDiskLine -Program $Program -Line $Line -End $End -First $First
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:checks -eq 2) { Add-TestDiskLine -Path $script:disk }; $false }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
