@@ -272,18 +272,21 @@ All notable changes to this project are listed here. The format follows
   - After the VM's end, where the launcher said nothing, or "still names the stick's disk" when the
     whole drive was gone or the file went while it was written: "The VM has ended, but stick.vmdk is
     missing, so the launcher could not point it away from the stick. If the stick was pulled out,
-    the file on it may still name the stick's disk; the next start through the launcher sets that
-    right." Another cause follows below. When a swap was cut off, its step follows in the place of
-    the second sentence.
-  - After a start that failed, or a VM that did not start: "stick.vmdk is missing now. If the stick
-    was pulled out, the file on it may still name the stick's disk. Start the VM only through the
-    launcher, whose next start sets that right.", and no longer "so the launcher pointed its disk
-    file away from the stick again".
-  - In the log, for a start that failed or did not come up, and for the first try in VirtualBox:
-    "Note: stick.vmdk could not be pointed away from the stick: it is missing". A failed VirtualBox
-    start then waits up to 60 s and tries again, as for any failed try. A file that is back by the
-    second try is pointed away there, so the line "pointed at the stick again after the VM ended" is
-    no longer logged for it, nor is the note that a missing file could not be read once more.
+    the file on it may still name the stick's disk. Start the VM only through the launcher, whose
+    next start sets that right."
+  - After a start that failed, or a VM that did not start: "stick.vmdk is missing now.", then the
+    same last two sentences, and no longer "so the launcher pointed its disk file away from the
+    stick again" or "names the stick's disk now".
+  - When a swap that was cut off left the file under another name, its step and "The file that this
+    step puts back may name the stick's disk, so start the VM only through the launcher." take the
+    place of those two sentences.
+  - In the log, for a failed start, a VM that did not start, and the first try in VirtualBox: "Note:
+    stick.vmdk could not be pointed away from the stick: it is missing". The same note holds the
+    cause of a file that went while it was written, where the message held it before. Such a first
+    try in VirtualBox is followed by the wait of up to 60 s and the second try, as any failed one. A
+    file that is back by the second try is pointed away there, and "pointed at the stick again
+    after the VM ended" is no longer logged for it. For a file that is still missing then, the stop
+    takes the place of the note that it could not be read once more.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records

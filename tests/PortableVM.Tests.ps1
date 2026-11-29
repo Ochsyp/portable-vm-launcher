@@ -4429,7 +4429,7 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
             $result.Message | Should -BeExactly ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' +
-                'If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.')
+                'If the stick was pulled out, the file on it may still name the stick''s disk. Start the VM only through the launcher, whose next start sets that right.')
             $log = @(Get-TestLog -Path $script:stick.Log)
             $log | Should -Contain "STOPPED: $($result.Message)"
             @($log | Where-Object { $_ -like '*: pointed away from the stick' -or $_ -like '*is pointed away*' }) | Should -BeNullOrEmpty
@@ -4444,10 +4444,27 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old) }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
-            $result.Message | Should -BeLike ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' +
-                "If the stick was pulled out, the file on it may still name the stick's disk; the next start through the launcher sets that right.`n`n*because it is missing*")
-            $result.Message | Should -Not -BeLike '*still names*'
-            Get-TestLog -Path $script:stick.Log | Should -Not -Contain 'stick.vmdk: pointed away from the stick'
+            $result.Message | Should -BeExactly ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' +
+                'If the stick was pulled out, the file on it may still name the stick''s disk. Start the VM only through the launcher, whose next start sets that right.')
+            $log = @(Get-TestLog -Path $script:stick.Log)
+            @($log | Where-Object { $_ -like 'Note: stick.vmdk could not be pointed away from the stick: *because it is missing*' }).Count | Should -Be 1
+            @($log | Where-Object { $_ -like 'Note: *Nothing was started*' }) | Should -BeNullOrEmpty
+            $log | Should -Not -Contain 'stick.vmdk: pointed away from the stick'
+        }
+
+        It 'names the step of a swap that was cut off when <Case>, and that its file may name the stick''s disk' -ForEach @(
+            @{ Case = 'the VM has ended'; First = 'The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' }
+            @{ Case = 'the start fails'; First = "Unexpected error while starting the VM: *`n`nstick.vmdk is missing now. " }
+        ) {
+            $script:late = $false
+            if ($Case -eq 'the start fails') { Mock -ModuleName PortableVM Invoke-PvmStartProcess { $script:late = $true; throw [ComponentModel.Win32Exception]::new(2) } }
+            else { $script:checks = 0; Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:late = $script:checks -ge 2; -not $script:late } }
+            Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Move($Path, $Old); throw [IO.IOException]::new('Unable to move the replacement file.', [int]0x80070499) } -ParameterFilter { $Path -eq $script:stick.VMwareDisk -and $script:late }
+            Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old) }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.Message | Should -BeLike ($First + '*stick.vmdk.pvm-old* The file that this step puts back may name the stick''s disk, so start the VM only through the launcher.')
+            $result.Message | Should -Not -BeLike '*pulled out*'
+            $result.Message | Should -Not -BeLike '*Nothing was started*'
         }
 
         It 'claims nothing about a disk file that is gone when <Case>' -ForEach @(
@@ -4558,7 +4575,7 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
             $result.Message | Should -BeExactly ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' +
-                'If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.')
+                'If the stick was pulled out, the file on it may still name the stick''s disk. Start the VM only through the launcher, whose next start sets that right.')
             Should -Invoke -CommandName Wait-PvmProcessExit -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $Name -eq 'VBoxSVC' -and $TimeoutSeconds -eq 60 }
             $log = @(Get-TestLog -Path $script:stick.Log)
             @($log | Where-Object { $_ -eq 'Note: stick.vmdk could not be pointed away from the stick: it is missing' }).Count | Should -Be 1
@@ -4600,10 +4617,10 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             Mock -ModuleName PortableVM Wait-PvmProcessExit {}
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
-            $result.Message | Should -BeLike "The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick.`n`n*stick.vmdk.pvm-old*"
+            $result.Message | Should -BeLike ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. *stick.vmdk.pvm-old* ' +
+                'The file that this step puts back may name the stick''s disk, so start the VM only through the launcher.')
             $result.Message | Should -Not -BeLike '*pulled out*'
             $result.Message | Should -Not -BeLike '*sets that right*'
-            $result.Message | Should -Not -BeLike '*Nothing was started*'
         }
 
         It 'claims nothing about a disk file that is gone when VirtualBox cannot start the VM' {
@@ -4719,20 +4736,40 @@ Describe 'Disarming a disk file' {
         [IO.File]::ReadAllText($log) | Should -Match 'Note: stick.vmdk could not be pointed away from the stick: it is missing\r?\n'
         $thrown = try { $null = Invoke-PvmDisarm -Context $context -Disk $copies.Path -Copies $copies } catch { $_ }
         Get-PvmStopMessage -ErrorRecord $thrown | Should -BeExactly ('The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. ' +
-            'If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.')
+            'If the stick was pulled out, the file on it may still name the stick''s disk. Start the VM only through the launcher, whose next start sets that right.')
     }
 
-    It 'never counts as pointed away a file that was missing for a moment and is armed: quiet <Quiet>' -ForEach @(@{ Quiet = $true }, @{ Quiet = $false }) {
+    It 'takes a file that goes between the look and its one read for missing: quiet <Quiet>' -ForEach @(@{ Quiet = $true }, @{ Quiet = $false }) {
         $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $path = Join-Path $folder 'stick.vmdk'
         Write-TestFile -Path $path -Text (Get-TestStickDescriptorText)
-        # What it returns for a file that is missing when it looks.
-        Mock -ModuleName PortableVM Get-PvmDisarmChange { $null }
+        # The paths of the copies are made after the look and before the read.
+        Mock -ModuleName PortableVM Get-PvmBackupPath { [IO.File]::Delete($Path); Join-Path $Backups 'x' }
         $context = [pscustomobject]@{ LogPath = (Join-Path $folder 'l.log'); Names = @{ VM = 'the VM'; Guest = 'the guest' } }
         $copies = @{ Root = $folder; Backups = (Join-Path $folder 'backups'); Path = $path }
         $run = { Invoke-PvmDisarm -Context $context -Disk $path -Copies $copies -Quiet:$Quiet }
-        if ($Quiet) { & $run | Should -BeFalse }
-        else { $run | Should -Throw "The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it still names the stick's disk. The next start sets it right.*it was missing for a moment" }
+        if ($Quiet) {
+            & $run | Should -BeFalse
+            [IO.File]::ReadAllText($context.LogPath) | Should -Match 'Note: stick.vmdk could not be pointed away from the stick: it is missing\r?\n'
+        } else { $run | Should -Throw 'The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. If the stick was pulled out,*' }
+    }
+
+    It 'reads a disarmed file once, so that a second look cannot change the answer' {
+        $path = Join-Path $TestDrive 'once.vmdk'
+        Write-TestFile -Path $path -Text (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed')
+        Mock -ModuleName PortableVM Test-PvmDescriptorArmed { $true }
+        $context = [pscustomobject]@{ LogPath = (Join-Path $TestDrive 'once.log'); Names = @{ VM = 'the VM'; Guest = 'the guest' } }
+        Invoke-PvmDisarm -Context $context -Disk $path -Copies @{ Root = "$TestDrive"; Backups = (Join-Path $TestDrive 'once'); Path = $path } | Should -BeTrue
+    }
+
+    It 'speaks of a pulled stick when only the new version''s copy is left beside the missing file' {
+        $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $null = [IO.Directory]::CreateDirectory($folder)
+        $path = Join-Path $folder 'stick.vmdk'
+        [IO.File]::WriteAllText("$path.pvm-tmp", 'x')
+        $context = [pscustomobject]@{ LogPath = (Join-Path $folder 'l.log'); Names = @{ VM = 'the VM'; Guest = 'the guest' } }
+        { Invoke-PvmDisarm -Context $context -Disk $path -Copies @{ Root = $folder; Backups = (Join-Path $folder 'b'); Path = $path } } |
+            Should -Throw 'The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. If the stick was pulled out,*'
     }
 
     It 'keeps to one answer when the file is back by the time the message is made' {
@@ -4759,6 +4796,7 @@ Describe 'Disarming a disk file' {
         $copies = @{ Root = $folder; Backups = (Join-Path $folder 'backups'); Path = $path }
         Invoke-PvmDisarm -Context $context -Disk $path -Copies $copies -Quiet | Should -Be $There
         [IO.Directory]::Exists((Join-Path $folder 'backups')) | Should -BeFalse
+        Get-PvmDisarmChange -Path $path -BackupPath 'x' -PreviousPath 'y' | Should -BeNullOrEmpty
         if ($There) { Invoke-PvmDisarm -Context $context -Disk $path -Copies $copies | Should -BeTrue }
         else { { Invoke-PvmDisarm -Context $context -Disk $path -Copies $copies } | Should -Throw 'The VM has ended, but stick.vmdk is missing, so the launcher could not point it away from the stick. *' }
     }
