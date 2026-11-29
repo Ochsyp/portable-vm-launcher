@@ -1735,26 +1735,23 @@ function Get-PvmDescriptorBytesState {
     $result
 }
 
-# Return whether the bytes $Bytes of a descriptor hold a disk line that the launcher cannot read
-# beside one that names the disarmed device. A disk line begins with an extent's access, in any
-# letters; the launcher reads one that names a quoted disarmed device, or zeros. A line also ends at
-# a CR, and any blank counts, as a program may read it so.
+# Return whether the bytes $Bytes of a disarmed descriptor hold a disk line that the launcher cannot
+# read. A disk line begins with an extent's access, in any letters; the launcher reads one that names
+# a quoted disarmed device, or zeros. A line also ends at a CR, and any blank counts, as a program
+# may read it so.
 function Test-PvmUnreadDiskLine {
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
     $text = [Text.Encoding]::GetEncoding(28591).GetString($Bytes) -replace '\A\u00EF\u00BB\u00BF', ''
     $options = [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant'
-    $disarmed = $false
-    $unread = $false
     foreach ($line in $text.Split([char[]](13, 10))) {
         if (-not [regex]::IsMatch($line, '\A\s*(?:RW|RDONLY|NOACCESS)(?:\s|\z)', $options)) { continue }
         $match = [regex]::Match($line, '\A[ \t]*[A-Z]+[ \t]+\d+[ \t]+(?:ZERO|FLAT[ \t]+"(?<target>[^"]*)"(?:[ \t]+\d+)?)[ \t]*\z', $options)
         $target = $match.Groups['target']
-        if (-not $match.Success -or ($target.Success -and ($target.Value.Length -eq 0 -or $target.Value -ne (Get-PvmDisarmedDevice -Target $target.Value)))) { $unread = $true }
-        elseif ($target.Success) { $disarmed = $true }
+        if (-not $match.Success -or ($target.Success -and ($target.Value.Length -eq 0 -or $target.Value -ne (Get-PvmDisarmedDevice -Target $target.Value)))) { return $true }
     }
-    $unread -and $disarmed
+    $false
 }
 
 # Return whether the file $Path is a link. Tests mock this.
@@ -4645,8 +4642,9 @@ function Invoke-PvmDisarm {
             # A disarm whose old version could not be removed is disarmed, but not finished.
             $leftover = Get-PvmLeftoverProblem -Path $Disk
             if ($leftover) { throw (Get-PvmStopException -Message $leftover) }
-            # The same read that showed nothing to change.
-            if (Test-PvmUnreadDiskLine -Bytes $bytes) { throw (Get-PvmStopException -Message $unread) }
+            # The same read that showed nothing to change. A file that names the disarmed device was
+            # pointed away before, as by VirtualBox's first try.
+            if ([Text.Encoding]::GetEncoding(28591).GetString($bytes) -match 'PortableVM-disarmed' -and (Test-PvmUnreadDiskLine -Bytes $bytes)) { throw (Get-PvmStopException -Message $unread) }
             if (-not (Get-PvmDescriptorBytesState -Bytes $bytes).Disarmed) { throw (Get-PvmStopException -Message 'it is not a descriptor that is pointed away from the stick') }
         }
         $true

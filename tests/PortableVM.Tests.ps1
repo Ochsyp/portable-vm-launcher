@@ -5546,6 +5546,20 @@ Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
                 Should -Be ([int]($Program -eq 'VirtualBox'))
         }
 
+        It 'stops too when it is the only one and the launcher replaced a device in it: <Program>, <Line>' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') {
+                @{ Program = $program; Line = 'RW 9 FLAT "\\.\PhysicalDrive3" 0 x' }
+                @{ Program = $program; Line = 'RW 9 FLAT "\\.\PhysicalDrive3" 0 "\\.\PhysicalDrive4"' }
+            }
+        ) {
+            Initialize-TestDiskLine -Program $Program -Line $Line
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:checks -eq 2) { [IO.File]::WriteAllText($script:disk, "createType=`"fullDevice`"`r`n$script:line`r`n") }; $false }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeExactly $script:mayText
+            @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -like '*pointed away from the stick' }) | Should -BeNullOrEmpty
+        }
+
         It 'stops when the line comes after the first disarm, in VirtualBox''s second read' {
             Initialize-TestDiskLine -Program 'VirtualBox'
             Mock -ModuleName PortableVM Wait-PvmProcessExit { Add-TestDiskLine -Path $script:disk }
