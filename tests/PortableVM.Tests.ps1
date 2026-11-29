@@ -6216,6 +6216,7 @@ Describe 'A PC that is too small for the VM' {
                 @{ Program = $program; Sizing = $sizing; Case = 'an error'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'No CIM.' } } }
                 @{ Program = $program; Sizing = $sizing; Case = 'nothing'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { $null } } }
                 @{ Program = $program; Sizing = $sizing; Case = 'no memory'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { [pscustomobject]@{ Cores = 8; Threads = 16; MemoryMB = 0; FreeMB = 0 } } } }
+                @{ Program = $program; Sizing = $sizing; Case = 'no cores, which the log''s line counts as its numbers too'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { [pscustomobject]@{ Cores = 0; Threads = 16; MemoryMB = 4096; FreeMB = 4096 } } } }
             }
         }
     ) {

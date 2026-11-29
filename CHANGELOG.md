@@ -252,6 +252,15 @@ All notable changes to this project are listed here. The format follows
   program uses the processor's VM feature says so. On Linux the log holds no device, no place of
   other users' files, no folder of VirtualBox's that has the user's name and no such name in a path.
   Tests tagged `LinuxOnly` read the running Linux itself, in CI's `system` stage.
+- A start on Windows stops too, with exit code 1, when the PC would keep less than 2 GB (2048 MB) of
+  its installed memory with the VM running, in VMware and in VirtualBox. What counts is the memory
+  the VM's file gives it as this start would leave it, whatever sized it, and the largest one of a
+  `.vbox` with snapshots. The stop comes before any VM file is written and before the question
+  whether to resume a saved state, which would need the memory it was saved with. The message names
+  the reason when the size stays: the saved state, `VmSizing`, or the one in the log's line. With
+  `VmSizing` Auto that is a PC with less than 6 GB, or a file that keeps a bigger PC's size. When
+  the PC's or the VM's memory cannot be read, the start goes on. On Linux the stop for a saved state
+  now comes before the question too, and the message names the same reasons.
 
 ### Changed
 
