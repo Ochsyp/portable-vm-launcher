@@ -139,17 +139,21 @@ function Open-PvmAppendStream {
 
 # Keep the text $Text, a path or a device that this run uses, out of the log, where $Name stands in
 # its place (Hide-PvmLogPlace). On Linux the stick's mount path names the user, and the log travels
-# with the stick. A text of less than two characters, such as /, hides nothing.
+# with the stick. A slash at the end of $Text does not count, and a text of less than two
+# characters, such as /, hides nothing. The folder /media/<user> or /run/media/<user> that holds
+# $Text is hidden too, as <mounts>, since other sticks are mounted there.
 function Add-PvmLogPlace {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
         [Parameter(Mandatory)][string]$Name
     )
+    $Text = $Text.TrimEnd('/')
     if ($Text.Length -lt 2) { return }
     # Get-Variable gives the list as one object, which the pipe below takes apart.
     $places = Get-Variable -Name PvmLogPlace -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     $script:PvmLogPlace = @(@($places | Where-Object { $_ }) + [pscustomobject]@{ Text = $Text; Name = $Name })
+    if ($Text -cmatch '\A((?:/run)?/media/[^/]+)/') { $script:PvmLogPlace += [pscustomobject]@{ Text = $Matches[1]; Name = '<mounts>' } }
 }
 
 # Return the log message $Message with the names of Add-PvmLogPlace in the place of its texts, the
@@ -812,10 +816,10 @@ function Get-PvmDriveLetter {
 # Return the location of the stick folder $Root, which holds the launcher folder $LauncherPath:
 # on Windows Kind 'DriveLetter', with the Letter in upper case (Get-PvmDriveLetter) and the Path
 # $Root; on Linux Kind 'MountPoint', with an empty Letter, the Path $Root, and the Mount, its
-# Source, a device below /dev, its FileSystem and whether it is ReadOnly (Get-PvmLinuxMount); or
-# $null where the launcher cannot find the stick's disk from it: a launcher folder without a
-# drive letter, a folder on no mount of a whole device, such as a bind mount, a network mount or
-# the PC's own root, or another system. Throws a stop, naming the VM as $Names says, when Linux
+# Source, a device below /dev, the kernel's Device number of it, its FileSystem and whether it is
+# ReadOnly (Get-PvmLinuxMount); or $null where the launcher cannot find the stick's disk from it: a
+# launcher folder without a drive letter, a folder on no mount of a whole device, such as a folder
+# mounted elsewhere, a network mount, a FUSE program or the PC's own root, or another system. Throws a stop, naming the VM as $Names says, when Linux
 # cannot say.
 function Get-PvmStickLocation {
     [CmdletBinding()]
@@ -829,7 +833,7 @@ function Get-PvmStickLocation {
         $mount = Get-PvmLinuxMount -Path $Root -Names $Names
         if ($null -eq $mount) { return $null }
         return [pscustomobject]@{
-            Kind = 'MountPoint'; Letter = ''; Path = $Root; Mount = $mount.Target; Source = $mount.Source; FileSystem = $mount.FileSystem; ReadOnly = $mount.ReadOnly
+            Kind = 'MountPoint'; Letter = ''; Path = $Root; Mount = $mount.Target; Source = $mount.Source; Device = $mount.Device; FileSystem = $mount.FileSystem; ReadOnly = $mount.ReadOnly
         }
     }
     if (-not (Test-PvmWindowsHost)) { return $null }
@@ -948,9 +952,10 @@ function Get-PvmNodeNumber {
 }
 
 # Return the mount that holds the folder $Path on Linux, as findmnt gives it: its Target, the Source,
-# the FileSystem and whether it is ReadOnly; or $null when that is no mount of a whole device below
-# /dev other than the PC's own root. Throws a stop, naming the VM as $Names says, when findmnt
-# cannot say.
+# the kernel's Device number, the FileSystem and whether it is ReadOnly; or $null when that is no
+# mount of a whole device below /dev other than the PC's own root. A FUSE program names its source
+# as it likes, so its mount is none; fuseblk, as of ntfs-3g, is the kernel's word for a real device.
+# Throws a stop, naming the VM as $Names says, when findmnt cannot say.
 function Get-PvmLinuxMount {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -958,13 +963,13 @@ function Get-PvmLinuxMount {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][hashtable]$Names
     )
-    $answer = Get-PvmLinuxAnswer -Program 'findmnt' -ArgumentList '-J', '-v', '-o', 'SOURCE,TARGET,FSTYPE,OPTIONS,FSROOT', '-T', $Path -Names $Names
+    $answer = Get-PvmLinuxAnswer -Program 'findmnt' -ArgumentList '-J', '-v', '-o', 'SOURCE,TARGET,FSTYPE,OPTIONS,FSROOT,MAJ:MIN', '-T', $Path -Names $Names
     $mounts = @(Get-PvmNodeField -Node $answer -Name 'filesystems' -Program 'findmnt' | Where-Object { $null -ne $_ })
     if ($mounts.Count -ne 1) { return $null }
     $field = @{}
-    foreach ($name in 'source', 'target', 'fstype', 'options', 'fsroot') { $field[$name] = "$(Get-PvmNodeField -Node $mounts[0] -Name $name -Program 'findmnt')" }
-    if ($field.fsroot -cne '/' -or $field.target -ceq '/' -or -not (Test-PvmRawDeviceTarget -Target $field.source)) { return $null }
-    [pscustomobject]@{ Target = $field.target; Source = $field.source; FileSystem = $field.fstype; ReadOnly = (($field.options -split ',') -ccontains 'ro') }
+    foreach ($name in 'source', 'target', 'fstype', 'options', 'fsroot', 'maj:min') { $field[$name] = "$(Get-PvmNodeField -Node $mounts[0] -Name $name -Program 'findmnt')" }
+    if ($field.fsroot -cne '/' -or $field.target -ceq '/' -or $field.fstype -match '\Afuse(\.|\z)' -or -not (Test-PvmRawDeviceTarget -Target $field.source)) { return $null }
+    [pscustomobject]@{ Target = $field.target; Source = $field.source; Device = $field['maj:min']; FileSystem = $field.fstype; ReadOnly = (($field.options -split ',') -ccontains 'ro') }
 }
 
 # Return the disks of this PC as lsblk gives them on Linux, each with its partitions and what they
@@ -972,7 +977,7 @@ function Get-PvmLinuxMount {
 function Get-PvmLinuxBlockDevice {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Names)
-    $answer = Get-PvmLinuxAnswer -Program 'lsblk' -ArgumentList '-J', '-b', '-o', 'NAME,KNAME,PATH,TYPE,PTTYPE,PTUUID,LOG-SEC,SIZE,START,DISK-SEQ,MOUNTPOINTS' -Names $Names
+    $answer = Get-PvmLinuxAnswer -Program 'lsblk' -ArgumentList '-J', '-b', '-o', 'NAME,KNAME,PATH,MAJ:MIN,TYPE,PTTYPE,PTUUID,LOG-SEC,SIZE,START,DISK-SEQ,MOUNTPOINTS' -Names $Names
     Get-PvmNodeField -Node $answer -Name 'blockdevices' -Program 'lsblk' | Where-Object { $null -ne $_ }
 }
 
@@ -1030,7 +1035,7 @@ function Get-PvmLinuxStickDevice {
         [Parameter(Mandatory)][hashtable]$Names
     )
     $mount = Get-PvmLinuxMount -Path $Location.Path -Names $Names
-    if ($null -eq $mount -or $mount.Source -cne $Location.Source -or $mount.Target -cne $Location.Mount) {
+    if ($null -eq $mount -or $mount.Source -cne $Location.Source -or $mount.Device -cne $Location.Device -or $mount.Target -cne $Location.Mount) {
         throw (Get-PvmStopException -Message 'The stick is not mounted as it was when the launcher started. Nothing was started.')
     }
     $found = @(foreach ($node in @(Get-PvmLinuxBlockDevice -Names $Names)) {
@@ -1041,7 +1046,8 @@ function Get-PvmLinuxStickDevice {
                 }
             }
         })
-    if ($found.Count -ne 1) {
+    # The source is only a name; the kernel's number says which device is mounted.
+    if ($found.Count -ne 1 -or "$(Get-PvmNodeField -Node $found[0].Partition -Name 'maj:min' -Program 'lsblk')" -cne $Location.Device) {
         throw (Get-PvmStopException -Message 'The launcher runs from a folder that is not on a partition of a disk, so it cannot tell which disk is the USB stick. Nothing was started.')
     }
     $node = $found[0].Disk
@@ -1069,7 +1075,7 @@ function Get-PvmLinuxStickDevice {
 # 'mounted', 'used as swap' or 'opened by LVM, RAID or encryption' for the disk $Disk
 # (Get-PvmLinuxStickDevice) itself and for its partitions that start before the sector
 # $DataPartitionStart; or Problem, the cause, when the stick is not the disk of that plug-in any
-# more. Throws a stop, naming the VM as $Names says, when Linux cannot say.
+# more. A partition that is mounted through a loop device, or read raw, does not show in lsblk. Throws a stop, naming the VM as $Names says, when Linux cannot say.
 function Get-PvmLinuxVmPartitionUse {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1085,6 +1091,8 @@ function Get-PvmLinuxVmPartitionUse {
     $uses = @(
         foreach ($mount in @(Get-PvmNodeMount -Node $stick[0])) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
         foreach ($child in @(Get-PvmNodeChild -Node $stick[0])) {
+            # What is opened straight from the whole disk is no partition and has no start.
+            if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -cne 'part') { 'opened by LVM, RAID or encryption'; continue }
             if ((Get-PvmNodeNumber -Node $child -Name 'start') -ge $DataPartitionStart) { continue }
             foreach ($mount in @(Get-PvmNodeMount -Node $child)) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
             if (@(Get-PvmNodeChild -Node $child).Count) { 'opened by LVM, RAID or encryption' }
@@ -1715,17 +1723,20 @@ function Switch-PvmFile {
 
 # On Linux, force the folder $Folder onto the disk, with the names a safe write changed in it, since
 # a new or renamed name can otherwise be lost with the power although the file's bytes are there.
-# Throws the refusal 'Sync' when the system does not confirm it. An empty folder is the current one.
-# Elsewhere it does nothing.
+# Throws the refusal $Code when the system does not confirm it: Sync before anything changed, or
+# SyncAfter. An empty folder is the current one. Elsewhere it does nothing.
 function Sync-PvmFolder {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Folder)
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Folder,
+        [Parameter(Mandatory)][ValidateSet('Sync', 'SyncAfter')][string]$Code
+    )
     if (-not (Test-PvmLinuxHost)) { return }
     if (-not $Folder) { $Folder = '.' }
     $sync = Invoke-PvmFindProgram -Name 'sync'
     # A program that is there but cannot run throws.
     $done = try { $sync -and (Invoke-PvmNative -FilePath $sync -ArgumentList '-f', $Folder).ExitCode -eq 0 } catch { $false }
-    if (-not $done) { throw (Get-PvmWriteException -Code 'Sync' -Message 'The system did not say that the new version is on the disk.' -Detail 'sync -f is missing or failed.') }
+    if (-not $done) { throw (Get-PvmWriteException -Code $Code -Message 'The system did not say that the folder is on the disk.' -Detail 'sync -f is missing or failed.') }
 }
 
 # Remove the file $Path, a copy that the same write made beside the file it wrote. Tests mock this.
@@ -1741,10 +1752,12 @@ function Remove-PvmWriteCopy {
 # read them. The bytes go to <Path>.pvm-tmp beside it, are forced onto the disk and read back,
 # and then take the file's place; a replaced version stays as <Path>.pvm-old until the new one
 # reads back from its place, and when it does not, both stay for the step by hand
-# (Get-PvmLeftoverProblem). It removes only those two copies of its own. A refusal throws a
+# (Get-PvmLeftoverProblem). It removes only those two copies of its own, and on Linux the file it
+# just created when the system does not confirm it. A refusal throws a
 # message that names no path, with the details in Data['PvmDetail'] and one of these codes in
 # Data['PvmWrite']: Leftover, Exists, Missing, NotAFile, ReadOnly, Link, Changed, ReadBack or, on
-# Linux after the new version took its place, Sync (Sync-PvmFolder).
+# Linux (Sync-PvmFolder), Sync before anything changed or SyncAfter once the new version took its
+# place.
 # Errors of Windows pass on as they are. Returns '', or the name of the old version when three
 # tries a second apart could not remove it, at which the next write of the file stops.
 function Write-PvmFile {
@@ -1768,6 +1781,8 @@ function Write-PvmFile {
     } elseif ([IO.File]::Exists($Path) -or [IO.Directory]::Exists($Path)) {
         throw (Get-PvmWriteException -Code 'Exists' -Message 'An item has the name of the new file, and a new file never replaces one.' -Detail "$Path exists.")
     }
+    $folder = [IO.Path]::GetDirectoryName($Path)
+    Sync-PvmFolder -Folder $folder -Code 'Sync'
     try {
         # Beside the file, so on the same volume, and forced onto the disk before it is read back.
         $stream = [IO.FileStream]::new($copies.Temp, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
@@ -1792,7 +1807,12 @@ function Write-PvmFile {
         throw
     }
     if (-not $replace) {
-        Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path))
+        try { Sync-PvmFolder -Folder $folder -Code 'SyncAfter' }
+        catch {
+            # It was not there before, so without it nothing was created.
+            Remove-PvmWriteCopy -Path $Path
+            throw
+        }
         return ''
     }
     # The new version is in place: force it, read it back, and only then remove the old one.
@@ -1802,7 +1822,7 @@ function Write-PvmFile {
         throw (Get-PvmWriteException -Code 'ReadBack' -Message 'The new version did not read back as written; the version before is still beside it.' -Detail (
                 "$Path did not read back as written after it took the file's place. $(Get-PvmLeftoverProblem -Path $Path)"))
     }
-    Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path))
+    Sync-PvmFolder -Folder $folder -Code 'SyncAfter'
     # A program that looks at the renamed old version, such as a virus scanner, can hold it for a
     # moment, so the removal gets three tries a second apart.
     for ($try = 1; $true; $try++) {
@@ -1810,7 +1830,7 @@ function Write-PvmFile {
             Remove-PvmWriteCopy -Path $copies.Old
             # Without this the old version could come back with the power. Both versions are whole,
             # so a folder that cannot be forced now stops nothing.
-            try { Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path)) } catch { Write-Verbose 'The folder without the old version could not be forced onto the disk.' }
+            try { Sync-PvmFolder -Folder $folder -Code 'SyncAfter' } catch { Write-Verbose 'The folder without the old version could not be forced onto the disk.' }
             return ''
         } catch {
             if ($try -ge 3) { return $copies.Old }
@@ -2344,7 +2364,8 @@ function Get-PvmWriteCause {
         'Link' { return 'it is a link' }
         'Changed' { return 'another program changed it after the launcher read it' }
         'ReadBack' { return 'the new version did not read back as written' }
-        'Sync' { return 'the system did not say that it is on the disk' }
+        'Sync' { return 'the system cannot say that a write is on the disk' }
+        'SyncAfter' { return 'the system did not say that it is on the disk' }
     }
     Format-PvmBecause -Cause (Get-PvmPathCause -Path $Path -ErrorRecord $ErrorRecord)
 }
@@ -2465,13 +2486,14 @@ function Save-PvmFileChange {
         if ($previous) { Restore-PvmPreviousCopy -Previous $previous -BackupPath $Change.PreviousBackup -LogPath $LogPath }
         $leftover = Get-PvmLeftoverProblem -Path $Change.Path
         if ($leftover) { throw (Get-PvmWriteStop -ErrorRecord $failure -Path $Change.Path -Template '{Leftover} Nothing was started.' -Values @{ Leftover = $leftover }) }
-        # A refusal of Write-PvmFile comes before the swap, so the file is as the launcher found it.
+        # A refusal of Write-PvmFile comes before the swap, so the file is as the launcher found it,
+        # apart from SyncAfter, whose old version is gone here, as with a stick that was pulled out.
         $code = "$($failure.Exception.Data['PvmWrite'])"
         # A file that cannot be read now counts as changed, so the stop still forms.
         try { $unchanged = [IO.File]::Exists($Change.Path) -and (Test-PvmSameContent -Left ([IO.File]::ReadAllBytes($Change.Path)) -Right $Change.Old) }
         catch { $unchanged = $false }
         $values.State = if ($code -eq 'Changed') { 'the launcher left it as that program wrote it. Close that program, then start again' }
-        elseif ($code) { 'the launcher left it as it is' }
+        elseif ($code -and $code -ne 'SyncAfter') { 'the launcher left it as it is' }
         elseif ($unchanged) { 'the file is unchanged' }
         else { 'check the file against its copies below LauncherData\backups' }
         throw (Get-PvmWriteStop -ErrorRecord $failure -Path $Change.Path -Values $values -Template 'The launcher could not rewrite {Path}, because {Cause}; {State}. Nothing was started.')
@@ -4414,6 +4436,15 @@ function Invoke-PvmDisarm {
         # A write's stop ends with this sentence, which is not true once a VM has run.
         $cause = $cause -replace '\s*Nothing was started\.$', ''
         $name = [IO.Path]::GetFileName($Disk)
+        # On Linux the write can stop once the file is pointed away (SyncAfter).
+        if ((Test-PvmLinuxHost) -and -not (Test-PvmDescriptorArmed -Path $Disk)) {
+            # The cause can name the step of a cut-off write, which would put the version before the
+            # disarm back, so only the log has it.
+            Write-PvmLog -Path $log -Message "Note: $name is pointed away from the stick, but the system did not say that this is on the disk: $cause"
+            if ($Quiet) { return $true }
+            throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template (
+                        '{VM} has ended, and the launcher pointed {Name} away from the stick, but the system did not say that this is on the disk. The next start names the step to take, if there is one.')))
+        }
         if ($Quiet) {
             Write-PvmLog -Path $log -Message "Note: $name could not be pointed away from the stick: $cause"
             return $false

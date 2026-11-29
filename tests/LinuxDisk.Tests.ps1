@@ -26,9 +26,11 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         # The layout ci/system gives the disks.
         $script:settings = @{ StickMbrSignature = '5CA1AB1E'; StickSectors = 131072; DataPartitionStart = 34816; VmSectors = 126976 }
         # lsblk calls the test disk a loop, and the launcher takes only a disk; nothing else changes.
-        Mock -ModuleName PortableVM Invoke-PvmNative {
-            $output = @(& $FilePath @ArgumentList 2>$null | ForEach-Object { "$_" }) -join "`n"
-            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -replace '"type":\s*"loop"', '"type":"disk"') }
+        # The programs run through the launcher's own adapters.
+        Mock -ModuleName PortableVM Get-PvmLinuxAnswer {
+            $answer = Invoke-PvmNative -FilePath (Invoke-PvmFindProgram -Name $Program) -ArgumentList $ArgumentList -OutputOnly
+            if ($answer.ExitCode -ne 0) { throw "$Program ended with $($answer.ExitCode)." }
+            ConvertFrom-Json -InputObject ($answer.Output -replace '"type":\s*"loop"', '"type":"disk"')
         }
 
         # Return the location and the device of the stick mounted at $Mount.
@@ -63,6 +65,13 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         $context = [pscustomobject]@{ Location = $found.Location; Names = $script:names; Settings = $script:settings }
         $stop = "$(Get-PvmMountedStop -Context $context -Disk $found.Stick.Disk -Program 'VirtualBox')"
         if ($Kind -eq 'ext4-vm-mounted') { $stop | Should -BeLike '*is open on this PC (mounted)*' } else { $stop | Should -BeExactly '' }
+    }
+
+    It 'is answered by the programs as the launcher asks them' {
+        InModuleScope PortableVM -Parameters @{ Names = $script:names } {
+            param($Names)
+            @(Get-PvmLinuxBlockDevice -Names $Names).Count | Should -BeGreaterThan 4
+        }
     }
 
     It 'passes as unchanged while it stays plugged in: <Kind>' -ForEach $script:sticks {
@@ -105,6 +114,11 @@ Describe 'The tests of a test disk' {
         $lines.Count | Should -BeGreaterThan 0
         $lines | Where-Object { $_ -notmatch '\bsudo -n (losetup|mount|umount) ' } | Should -BeNullOrEmpty
         $lines | ForEach-Object { ([regex]::Matches($_, '\bsudo\b')).Count } | Where-Object { $_ -ne 1 } | Should -BeNullOrEmpty
+        # Outside GitHub Actions the script makes no disk, and a failure inside $( ) stops it.
+        $text = $system -join "`n"
+        $text | Should -Match ([regex]::Escape('if [[ ${GITHUB_ACTIONS:-} == true ]]; then'))
+        $text | Should -Match 'shopt -s inherit_errexit'
+        $text | Should -Match 'rm -rf --one-file-system'
         foreach ($folder in 'src', 'tools') {
             Get-ChildItem -LiteralPath ([IO.Path]::Combine($root, $folder)) -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '\bsudo\b' } | Should -BeNullOrEmpty
         }

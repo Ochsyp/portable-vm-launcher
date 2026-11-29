@@ -14,7 +14,7 @@ BeforeAll {
     # those in $Without left out, $Count times.
     function Get-TestMountJson {
         param([hashtable]$Change = @{}, [string[]]$Without = @(), [int]$Count = 1)
-        $mount = [ordered]@{ source = '/dev/sdq3'; target = '/media/user/DATA'; fstype = 'fuseblk'; options = 'rw,nosuid,nodev,relatime'; fsroot = '/' }
+        $mount = [ordered]@{ source = '/dev/sdq3'; target = '/media/user/DATA'; fstype = 'fuseblk'; options = 'rw,nosuid,nodev,relatime'; fsroot = '/'; 'maj:min' = '65:3' }
         foreach ($key in $Change.Keys) { $mount[$key] = $Change[$key] }
         foreach ($key in $Without) { $mount.Remove($key) }
         ConvertTo-Json -InputObject @{ filesystems = @(1..$Count | ForEach-Object { [pscustomobject]$mount }) } -Depth 8
@@ -27,14 +27,14 @@ BeforeAll {
         param([hashtable]$Disk = @{}, [hashtable]$Vm = @{}, [hashtable]$Data = @{}, [string[]]$Without = @(), [string[]]$WithoutData = @())
         $part = {
             param($Name, $Start, $Sectors, $Change)
-            $node = [ordered]@{ name = $Name; kname = $Name; path = "/dev/$Name"; type = 'part'; pttype = 'dos'; ptuuid = '5ca1ab1e'; 'log-sec' = 512
+            $node = [ordered]@{ name = $Name; kname = $Name; path = "/dev/$Name"; 'maj:min' = "65:$($Name.Substring($Name.Length - 1))"; type = 'part'; pttype = 'dos'; ptuuid = '5ca1ab1e'; 'log-sec' = 512
                 size = [int64]$Sectors * 512; start = [int64]$Start; 'disk-seq' = 31; mountpoints = @($null) }
             foreach ($key in $Change.Keys) { $node[$key] = $Change[$key] }
             $node
         }
         $dataNode = & $part 'sdq3' 2500000 1400000 (@{ mountpoints = @('/media/user/DATA') } + $Data)
         foreach ($key in $WithoutData) { $dataNode.Remove($key) }
-        $stick = [ordered]@{ name = 'sdq'; kname = 'sdq'; path = '/dev/sdq'; type = 'disk'; pttype = 'dos'; ptuuid = '5ca1ab1e'; 'log-sec' = 512
+        $stick = [ordered]@{ name = 'sdq'; kname = 'sdq'; path = '/dev/sdq'; 'maj:min' = '65:0'; type = 'disk'; pttype = 'dos'; ptuuid = '5ca1ab1e'; 'log-sec' = 512
             size = [int64]4000000 * 512; start = $null; 'disk-seq' = 31; mountpoints = @($null) }
         foreach ($key in $Disk.Keys) { $stick[$key] = $Disk[$key] }
         foreach ($key in $Without) { $stick.Remove($key) }
@@ -99,7 +99,7 @@ Describe 'The stick on Linux' {
         It 'asks findmnt for the stick folder, without the warnings it may print, and lsblk for nothing' {
             $null = Get-TestLocation
             Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter {
-                $FilePath -eq '/usr/bin/findmnt' -and $OutputOnly -and ($ArgumentList -join ' ') -ceq '-J -v -o SOURCE,TARGET,FSTYPE,OPTIONS,FSROOT -T /media/user/DATA'
+                $FilePath -eq '/usr/bin/findmnt' -and $OutputOnly -and ($ArgumentList -join ' ') -ceq '-J -v -o SOURCE,TARGET,FSTYPE,OPTIONS,FSROOT,MAJ:MIN -T /media/user/DATA'
             }
             Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly -ParameterFilter { $FilePath -eq '/usr/bin/lsblk' }
         }
@@ -125,6 +125,8 @@ Describe 'The stick on Linux' {
             @{ Case = 'a network mount'; Change = @{ source = 'server:/share'; fstype = 'nfs4' } }
             @{ Case = 'an overlay'; Change = @{ source = 'overlay'; fstype = 'overlay' } }
             @{ Case = 'a FUSE program'; Change = @{ source = 'program'; fstype = 'fuse.program' } }
+            @{ Case = 'a FUSE program that claims the stick''s partition'; Change = @{ fstype = 'fuse.ntfs-3g' } }
+            @{ Case = 'a FUSE program without a name that claims it'; Change = @{ fstype = 'fuse' } }
             @{ Case = 'a source that leads out of /dev'; Change = @{ source = '/dev/../srv/image' } }
             @{ Case = 'an empty source'; Change = @{ source = '' } }
         ) {
@@ -145,7 +147,7 @@ Describe 'The stick on Linux' {
             Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly
         }
 
-        It 'stops when findmnt answers without the field <Field>' -ForEach @(@{ Field = 'source' }, @{ Field = 'target' }, @{ Field = 'options' }, @{ Field = 'fsroot' }, @{ Field = 'fstype' }) {
+        It 'stops when findmnt answers without the field <Field>' -ForEach @(@{ Field = 'source' }, @{ Field = 'target' }, @{ Field = 'options' }, @{ Field = 'fsroot' }, @{ Field = 'fstype' }, @{ Field = 'maj:min' }) {
             $script:mountJson = Get-TestMountJson -Without $Field
             Get-TestStop { Get-TestLocation } | Should -BeLike 'The launcher cannot read the answer of the program findmnt*util-linux 2.38 or newer*Nothing was started.'
         }
@@ -253,6 +255,19 @@ Describe 'The stick on Linux' {
                 Should -BeExactly 'The launcher runs from a folder that is not on a partition of a disk, so it cannot tell which disk is the USB stick. Nothing was started.'
         }
 
+        It 'stops when the kernel''s device of the mount is not the partition of its source: <Case>' -ForEach @(
+            @{ Case = 'a device of its own'; Number = '0:71' }, @{ Case = 'another partition'; Number = '65:2' }, @{ Case = 'none'; Number = '' }
+        ) {
+            $script:mountJson = Get-TestMountJson -Change @{ 'maj:min' = $Number }
+            Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -BeLike 'The launcher runs from a folder that is not on a partition of a disk*'
+        }
+
+        It 'stops when the kernel''s device of the mount changed since the launcher started' {
+            $location = Get-TestLocation
+            $script:mountJson = Get-TestMountJson -Change @{ 'maj:min' = '0:71' }
+            Get-TestStop { Get-PvmStickDevice -Location $location -Names $script:names } | Should -BeExactly 'The stick is not mounted as it was when the launcher started. Nothing was started.'
+        }
+
         It 'stops when the partition''s disk is of the type <Type>' -ForEach @(@{ Type = 'loop' }, @{ Type = 'rom' }, @{ Type = 'raid1' }) {
             $script:blockJson = Get-TestBlockJson -Disk @{ type = $Type }
             Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -BeLike 'The launcher runs from a folder that is not on a partition of a disk*'
@@ -270,7 +285,7 @@ Describe 'The stick on Linux' {
             Get-TestStop { Get-PvmStickDevice -Location $location -Names $script:names } | Should -BeExactly 'The stick is not mounted as it was when the launcher started. Nothing was started.'
         }
 
-        It 'stops when lsblk answers without the disk''s <Field>' -ForEach @(@{ Field = 'size' }, @{ Field = 'log-sec' }, @{ Field = 'kname' }, @{ Field = 'type' }, @{ Field = 'mountpoints' }) {
+        It 'stops when lsblk answers without the disk''s <Field>' -ForEach @(@{ Field = 'size' }, @{ Field = 'log-sec' }, @{ Field = 'kname' }, @{ Field = 'type' }, @{ Field = 'mountpoints' }, @{ Field = 'pttype' }, @{ Field = 'ptuuid' }, @{ Field = 'path' }) {
             $script:blockJson = Get-TestBlockJson -Without $Field
             $stop = Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names }
             $stop | Should -Match '^The (launcher cannot read the answer of the program lsblk|launcher runs from a folder that is not on a partition)'
@@ -343,6 +358,13 @@ Describe 'The stick on Linux' {
             $script:blockJson = Get-TestBlockJson -Vm $Vm
             Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' |
                 Should -BeExactly "A partition in the part of the stick that the VM uses is open on this PC ($Case), and the guest would write into it meanwhile. Close it, then start the VM again. Nothing was started."
+        }
+
+        It 'stop a start while the whole disk is opened by LVM, RAID or encryption' {
+            $json = $script:blockJson | ConvertFrom-Json
+            $json.blockdevices[1].children = @($json.blockdevices[1].children) + [pscustomobject]@{ name = 'x'; kname = 'dm-0'; path = '/dev/mapper/x'; type = 'lvm'; start = $null; mountpoints = @($null) }
+            $script:blockJson = ConvertTo-Json -InputObject $json -Depth 8
+            Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' | Should -BeLike '*is open on this PC (opened by LVM, RAID or encryption)*'
         }
 
         It 'stop a start while the whole disk is mounted' {
@@ -457,6 +479,31 @@ Describe 'The log on Linux' {
         $text | Should -Not -Match 'user|sdq'
     }
 
+    It 'hides a place given with a slash at its end, and the folder of a user''s mounts: <Root>' -ForEach @(
+            @{ Root = '/media/user/DATA/'; Other = '/media/user/OTHER' }, @{ Root = '/run/media/user/DATA'; Other = '/run/media/user/OTHER' }
+        ) {
+        InModuleScope PortableVM -Parameters @{ Root = $Root } { param($Root) Add-PvmLogPlace -Text $Root -Name '<stick>' }
+        Write-PvmLog -Path $script:log -Message "$($Root.TrimEnd('/')) and $Other/x"
+        [IO.File]::ReadAllText($script:log) | Should -Match ([regex]::Escape('<stick> and <mounts>/OTHER/x'))
+        [IO.File]::ReadAllText($script:log) | Should -Not -Match 'user'
+    }
+
+    It 'holds no path of the stick''s folder in a run that stops' {
+        Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
+        $stick = Join-Path $TestDrive 'Ann stick'
+        $null = [IO.Directory]::CreateDirectory((Join-Path $stick 'LauncherData'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $stick 'Launcher'))
+        $script:message = "A stop about $stick and more. Nothing was started."
+        Mock -ModuleName PortableVM Get-PvmOtherSystemMessage { $script:message }
+        $result = Invoke-PortableVM -LauncherPath (Join-Path $stick 'Launcher')
+        # The message on this PC's screen may name the folder; the log on the stick may not.
+        $result.Message | Should -BeLike '*Ann stick*'
+        $text = [IO.File]::ReadAllText([IO.Path]::Combine($stick, 'LauncherData', 'logs', 'launcher.log'))
+        $text | Should -Match 'STOPPED: A stop about <stick> and more'
+        $text | Should -Not -Match 'Ann stick'
+    }
+
     It 'hides no place that is only a separator or empty' {
         InModuleScope PortableVM { Add-PvmLogPlace -Text '/' -Name '<stick>'; Add-PvmLogPlace -Text '' -Name '<stick>' }
         Write-PvmLog -Path $script:log -Message 'a/b'
@@ -488,13 +535,13 @@ Describe 'Writes on Linux' {
             [IO.File]::WriteAllBytes($script:file, $script:old)
             Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old | Should -BeExactly ''
         } else { Write-PvmFile -Path $script:file -Bytes $script:new | Should -BeExactly '' }
-        # A rewrite forces it once more, without the old version, so that it cannot come back.
-        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times $(if ($Replace) { 2 } else { 1 }) -Exactly -ParameterFilter { $FilePath -eq '/usr/bin/sync' -and ($ArgumentList -join '|') -ceq "-f|$script:folder" }
+        # Once before anything changes and once after; a rewrite once more, without the old version.
+        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times $(if ($Replace) { 3 } else { 2 }) -Exactly -ParameterFilter { $FilePath -eq '/usr/bin/sync' -and ($ArgumentList -join '|') -ceq "-f|$script:folder" }
         [IO.File]::ReadAllBytes($script:file) | Should -Be $script:new
         @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 1
     }
 
-    It 'keep the old version beside the new one when the folder could not be forced: <Case>' -ForEach @(@{ Case = 'sync fails' }, @{ Case = 'sync is missing' }, @{ Case = 'sync cannot run' }) {
+    It 'change nothing when the folder cannot be forced from the start: <Case>' -ForEach @(@{ Case = 'sync fails' }, @{ Case = 'sync is missing' }, @{ Case = 'sync cannot run' }) {
         Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
         if ($Case -eq 'sync is missing') { Mock -ModuleName PortableVM Invoke-PvmFindProgram { '' } }
         elseif ($Case -eq 'sync fails') { $script:syncExit = 1 }
@@ -503,18 +550,73 @@ Describe 'Writes on Linux' {
         $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old } catch { $_ }
         $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'Sync'
         Test-PvmWriteError -ErrorRecord $thrown | Should -BeTrue
-        Get-PvmWriteCause -ErrorRecord $thrown -Path $script:file | Should -BeExactly 'the system did not say that it is on the disk'
-        [IO.File]::ReadAllBytes("$script:file.pvm-old") | Should -Be $script:old
-        Get-PvmLeftoverProblem -Path $script:file | Should -Not -BeNullOrEmpty
+        Get-PvmWriteCause -ErrorRecord $thrown -Path $script:file | Should -BeExactly 'the system cannot say that a write is on the disk'
+        [IO.File]::ReadAllBytes($script:file) | Should -Be $script:old
+        @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 1
+        $create = try { $null = Write-PvmFile -Path (Join-Path $script:folder 'n.vmdk') -Bytes $script:new } catch { $_ }
+        $create.Exception.Data['PvmWrite'] | Should -BeExactly 'Sync'
+        @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 1
     }
 
-    It 'are done when only the folder without the old version could not be forced' {
-        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
-        $script:syncs = 0
-        Mock -ModuleName PortableVM Invoke-PvmNative { $script:syncs++; [pscustomobject]@{ ExitCode = [int]($script:syncs -gt 1); Output = '' } } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
-        [IO.File]::WriteAllBytes($script:file, $script:old)
-        Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old | Should -BeExactly ''
-        $script:syncs | Should -Be 2
+    Context 'whose folder is not confirmed on the disk after the change' {
+        BeforeEach {
+            Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
+            Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+            $script:syncs = 0
+            # The check before the change passes; the one after it fails.
+            $script:failing = 2
+            Mock -ModuleName PortableVM Invoke-PvmNative { $script:syncs++; [pscustomobject]@{ ExitCode = [int]($script:syncs -eq $script:failing); Output = '' } } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
+        }
+
+        It 'keep the old version beside the new one, for the step by hand' {
+            [IO.File]::WriteAllBytes($script:file, $script:old)
+            $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old } catch { $_ }
+            $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'SyncAfter'
+            Test-PvmWriteError -ErrorRecord $thrown | Should -BeTrue
+            Get-PvmWriteCause -ErrorRecord $thrown -Path $script:file | Should -BeExactly 'the system did not say that it is on the disk'
+            [IO.File]::ReadAllBytes("$script:file.pvm-old") | Should -Be $script:old
+            Get-PvmLeftoverProblem -Path $script:file | Should -Not -BeNullOrEmpty
+        }
+
+        It 'take a new file away again, so that it was not created' {
+            $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new } catch { $_ }
+            $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'SyncAfter'
+            @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 0
+        }
+
+        It 'are done when only the folder without the old version could not be forced' {
+            $script:failing = 3
+            [IO.File]::WriteAllBytes($script:file, $script:old)
+            Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old | Should -BeExactly ''
+            $script:syncs | Should -Be 3
+        }
+
+        It 'never say that the file was left as it is, when both versions are gone with the stick' {
+            [IO.File]::WriteAllBytes($script:file, $script:old)
+            Mock -ModuleName PortableVM Write-PvmFile { [IO.File]::Delete($Path); throw (& (Get-Module PortableVM) { Get-PvmWriteException -Code 'SyncAfter' -Message 'x' -Detail 'y' }) } -ParameterFilter { $Path -eq $script:file }
+            Mock -ModuleName PortableVM Write-PvmFile { '' }
+            $change = [pscustomobject]@{ Path = $script:file; Old = $script:old; New = $script:new; FirstBackup = "$script:file.orig"; PreviousBackup = "$script:file.previous.orig"; Disarm = $false; Action = 'x' }
+            Get-TestStop { Save-PvmFileChange -Change $change -LogPath (Join-Path $script:folder 'l.log') } |
+                Should -BeLike '*; check the file against its copies below LauncherData\backups. Nothing was started.'
+        }
+
+        It 'say after a disarm that the file is pointed away, with its cause, when it is: quiet <Quiet>' -ForEach @(@{ Quiet = $false }, @{ Quiet = $true }) {
+            $text = "createType=`"fullDevice`"`nRW 9 FLAT `"/dev/sdq`" 0`n"
+            [IO.File]::WriteAllText($script:file, $text)
+            $log = Join-Path $script:folder 'l.log'
+            $context = [pscustomobject]@{ LogPath = $log; Names = $script:names }
+            # The two copies are written first: each asks before and after, the second change is the file.
+            $script:failing = 6
+            $copies = @{ Root = $script:folder; Backups = (Join-Path $script:folder 'backups'); Path = $script:file }
+            $run = { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies -Quiet:$Quiet }
+            if ($Quiet) { & $run | Should -BeTrue }
+            else {
+                Get-TestStop $run | Should -BeExactly 'The VM has ended, and the launcher pointed a.vmdk away from the stick, but the system did not say that this is on the disk. The next start names the step to take, if there is one.'
+            }
+            [IO.File]::ReadAllText($script:file) | Should -Match 'PortableVM-disarmed'
+            [IO.File]::ReadAllText($log) | Should -Match 'Note: a.vmdk is pointed away from the stick, but'
+            [IO.File]::ReadAllText($log) | Should -Not -Match 'still names'
+        }
     }
 
     It 'take a path without a folder, on every system: Linux <Linux>' -ForEach @(@{ Linux = $true }, @{ Linux = $false }) {
@@ -525,7 +627,7 @@ Describe 'Writes on Linux' {
             Write-PvmFile -Path 'b.vmdk' -Bytes $script:new | Should -BeExactly ''
         } finally { [Environment]::CurrentDirectory = $before }
         [IO.File]::ReadAllBytes((Join-Path $script:folder 'b.vmdk')) | Should -Be $script:new
-        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times ([int]$Linux) -Exactly -ParameterFilter { ($ArgumentList -join '|') -ceq '-f|.' }
+        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times $(if ($Linux) { 2 } else { 0 }) -Exactly -ParameterFilter { ($ArgumentList -join '|') -ceq '-f|.' }
     }
 
     It 'run no program on Windows, nor on another system' {
