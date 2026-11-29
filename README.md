@@ -103,8 +103,8 @@ from before that write, with two exceptions. Beside a copy whose `.pvm-old` repe
 is now, it keeps the copy, and when that file is missing or cannot be read, it asks for the file
 first rather than guess. Beside a raw-disk descriptor that is exactly its `.pvm-old` pointed away
 from the stick, byte for byte, it keeps the descriptor and removes the `.pvm-old`, which names the
-stick's disk; when one of the two cannot be read, it asks to close the program that holds it.
-Before the fix removes such a `.pvm-old`, it checks this again.
+stick's disk; when one of the two, or both, cannot be read, it asks to close the program that
+holds it. Before the fix removes such a `.pvm-old`, it checks this again.
 The start shows that step as a question, with No as the default, and says what a Yes puts
 aside, such as the file as it is now when the step puts its version before back. On Yes it takes
 exactly that step, checks the file again and goes on; on No it stops, and you can take the step

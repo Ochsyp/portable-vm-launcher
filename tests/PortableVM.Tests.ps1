@@ -492,6 +492,14 @@ Describe 'Host-neutral rules' {
             ConvertTo-PvmDisarmedDescriptorText -Text $disarmed | Should -BeExactly $disarmed
         }
 
+        It 'read as disarmed with the disarmed device in other letters, which a disarm keeps: <Target>' -ForEach @(@{ Target = '\\.\portablevm-DISARMED' }, @{ Target = '/dev/PORTABLEVM-disarmed' }) {
+            $text = "createType=`"fullDevice`"`nRW 9 FLAT `"$Target`" 0`n"
+            ConvertTo-PvmDisarmedDescriptorText -Text $text | Should -BeExactly $text
+            $state = Get-PvmDescriptorBytesState -Bytes ([Text.Encoding]::ASCII.GetBytes($text))
+            $state.Disarmed | Should -BeTrue
+            $state.Armed | Should -BeFalse
+        }
+
         It 'disarm every extent that the launcher reads as one that names a raw disk: <Case>' -ForEach @(
             @{ Case = 'a byte order mark before it'; Extent = ([string]::new([char[]](0xEF, 0xBB, 0xBF)) + 'RW 9 FLAT "\\.\PhysicalDrive3" 0') }
             @{ Case = 'a CR in its target'; Extent = "RW 9 FLAT `"\\.\Physical`rDrive3`" 0" }
@@ -5098,8 +5106,31 @@ Describe 'What is known of a disk file' {
             $held = [IO.File]::Open($script:file, 'Open', 'Read', 'Delete')
             $heldOld = [IO.File]::Open("$script:file.pvm-old", 'Open', 'Read', 'Delete')
             try { $step = Get-PvmLeftoverStep -Path $script:file } finally { $held.Dispose(); $heldOld.Dispose() }
-            $step.Problem | Should -BeExactly "A write of $script:file did not finish, and stick.vmdk.pvm-old beside it cannot be read. Close the program that holds it, then start again."
+            $step.Problem | Should -BeExactly "A write of $script:file did not finish, and stick.vmdk and stick.vmdk.pvm-old beside it cannot be read. Close the program that holds them, then start again."
             @($step.Actions).Count | Should -Be 0
+        }
+
+        It 'lets the copy of the version before stay only for a disarm: <Case>' -Tag 'WindowsOnly' -ForEach @(
+            @{ Case = 'a disarm'; Old = { Get-TestStickDescriptorText }; New = { Get-TestDisarmed }; Restores = 0 }
+            @{ Case = 'an arm'; Old = { Get-TestDisarmed }; New = { Get-TestStickDescriptorText }; Restores = 1 }
+            @{ Case = 'another arm'; Old = { Get-TestStickDescriptorText }; New = { (Get-TestStickDescriptorText).Replace('PhysicalDrive3', 'PhysicalDrive4') }; Restores = 1 }
+            @{ Case = 'no descriptor'; Old = { '<VirtualBox a="0"/>' }; New = { '<VirtualBox a="1"/>' }; Restores = 1 }
+        ) {
+            [IO.File]::Delete("$script:file.pvm-old")
+            [IO.File]::WriteAllText($script:file, (& $Old))
+            $latin1 = [Text.Encoding]::GetEncoding(28591)
+            $change = [pscustomobject]@{ Path = $script:file; Old = $latin1.GetBytes((& $Old)); New = $latin1.GetBytes((& $New)); FirstBackup = "$script:file.orig"; PreviousBackup = "$script:file.previous.orig"; Disarm = $false; Action = 'x' }
+            $script:held = @()
+            # A program holds both versions right after the swap.
+            Mock -ModuleName PortableVM Switch-PvmFile {
+                [IO.File]::Replace($Temp, $Path, $Old)
+                if ($Path -eq $script:file) { $script:held = @([IO.File]::Open($Path, 'Open', 'Read', 'None'), [IO.File]::Open($Old, 'Open', 'Read', 'None')) }
+            }
+            Mock -ModuleName PortableVM Save-PvmPreviousCopy { [pscustomobject]@{ Bytes = [byte[]]@(1) } }
+            Mock -ModuleName PortableVM Restore-PvmPreviousCopy {}
+            try { { Save-PvmFileChange -Change $change -LogPath (Join-Path $script:folder 'l.log') } | Should -Throw } finally { foreach ($stream in $script:held) { $stream.Dispose() } }
+            @($script:held).Count | Should -Be 2
+            Should -Invoke -CommandName Restore-PvmPreviousCopy -ModuleName PortableVM -Times $Restores -Exactly
         }
 
         It 'is named for a descriptor with <Case>' -ForEach @(
@@ -5112,9 +5143,11 @@ Describe 'What is known of a disk file' {
         }
 
         It 'needs every extent disarmed, not one of them' {
-            $text = "createType=`"fullDevice`"`nRW 9 FLAT `"\\.\PhysicalDrive3`" 0`nRW 9 FLAT `"\\.\portablevm-DISARMED`" 9`n"
+            # As if a raw device stayed in the rewrite.
+            Mock -ModuleName PortableVM ConvertTo-PvmDisarmedDescriptorText { $Text.Replace('PhysicalDrive3', 'PortableVM-disarmed') }
+            $text = "createType=`"fullDevice`"`nRW 9 FLAT `"\\.\PhysicalDrive3`" 0`nRW 9 FLAT `"\\.\PhysicalDrive4`" 9`n"
             [IO.File]::WriteAllText("$script:file.pvm-old", $text)
-            [IO.File]::WriteAllText($script:file, (ConvertTo-PvmDisarmedDescriptorText -Text $text))
+            [IO.File]::WriteAllText($script:file, $text.Replace('PhysicalDrive3', 'PortableVM-disarmed'))
             (Get-PvmLeftoverStep -Path $script:file).KeepsDisarmed | Should -BeFalse
         }
 
@@ -5262,6 +5295,16 @@ Describe 'What is known of a disk file' {
             }
         }
 
+        It 'judges a file in which there is nothing to change by the read that showed it' {
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; [IO.File]::WriteAllText($script:stick.VMwareDisk, (Get-TestDisarmed)); $false }
+            # As when a program holds the file at every read after the first one.
+            Mock -ModuleName PortableVM Get-PvmLeftoverProblem { if ($script:checks -ge 2 -and -not $script:held) { $script:held = [IO.File]::Open($script:stick.VMwareDisk, 'Open', 'Read', 'None') }; '' }
+            $script:held = $null
+            try { $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher } finally { if ($script:held) { $script:held.Dispose() } }
+            $script:held | Should -Not -BeNullOrEmpty
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+        }
+
         It 'names one step, and keeps the copy of the version before, when a program holds the new version only for a while' {
             $script:late = $false
             $script:held = $null
@@ -5370,6 +5413,13 @@ Describe 'What is known of a disk file' {
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -ge 2) { $script:held = [IO.File]::Open($script:stick.VirtualBoxDisk, 'Open', 'Read', 'None'); return $false }; $true }
             try { $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher } finally { if ($script:held) { $script:held.Dispose() } }
             $result.Message | Should -BeLike '*so it may still name the stick''s disk. Start the VM only through the launcher.*'
+        }
+
+        It 'ends well, as VMware does, when a disarm worked in a file with a line the launcher does not know' {
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; [IO.File]::AppendAllText($script:stick.VirtualBoxDisk, "ddb.x-y = `"1`"`n"); $false }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+            Get-TestLog -Path $script:stick.Log | Should -Contain 'stick.vmdk: pointed away from the stick'
         }
 
         It 'says may of a file that became no descriptor <Case>' -ForEach @(

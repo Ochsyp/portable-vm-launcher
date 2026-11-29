@@ -301,17 +301,22 @@ All notable changes to this project are listed here. The format follows
     itself is whole and pointed away from the stick" (d256, "Remove the old version"). It put the
     old version back before. It is named only when the file holds the old version's bytes with every
     disk device replaced by the disarmed one, and the fix checks that again and else refuses with
-    nothing moved. When one of the two cannot be read, the step asks to close the program that holds
-    it. The fix moves the old version to LauncherData\backups\removed, as every fix does. A disarm
-    of a legacy copy by the deploy tool names the same step. The copy of the version before the
-    disarm is no longer put back in this case.
+    nothing moved. When one of the two, or both, cannot be read, the step asks to close the program
+    that holds it. The fix moves the old version to LauncherData\backups\removed, as every fix does.
+    A disarm of a legacy copy by the deploy tool names the same step when the launcher understands
+    that copy. The copy of the version before the disarm is no longer put back in this case.
   - A disarmed file that is not exactly its old version pointed away keeps the step that puts the old
     version back; the message warns that the file this step puts back may name the stick's disk.
   - A file that cannot be read, or that another program changed: "so it may still name the stick's
     disk. Start the VM only through the launcher." in the place of "so it still names the stick's
     disk. The next start sets it right.", and "may name" after a failed start.
-  - A stick that was pulled out while its file was pointed at it: the stop is followed by
-    "stick.vmdk is missing now." and the words for a stick that was pulled out.
+  - A file in which a disarm finds nothing to change although it is no descriptor that is pointed
+    away, such as an empty one: the same words, with exit code 1. It counted as pointed away before,
+    and VirtualBox's second read of the file said nothing of it.
+  - A stick that was pulled out while its file was pointed at it, or created: the stop is followed
+    by "stick.vmdk is missing now." and the words for a stick that was pulled out.
+  - A disarm also replaces a disk device after a byte order mark or with a CR in its name, as the
+    launcher reads such a line. On Linux, a disarm whose old version is still there is not done.
   - The stop of a watch whose checks failed for 60 s says of a missing, unknown or disarmed file
     what it is, in the place of "names the stick's disk until the next start".
   - The log's line "pointed at the stick again after the VM ended" no longer says that the launcher
