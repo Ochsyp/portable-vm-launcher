@@ -2633,7 +2633,7 @@ function Test-PvmStepKeepsNew {
     )
     if ($null -eq $Step -or (-not $Step.KeepsDisarmed -and @($Step.Actions).Count)) { return $false }
     $was = Get-PvmDescriptorBytesState -Bytes $Change.Old
-    $was.Armed -and (Test-PvmSameContent -Left $Change.New -Right $was.DisarmedBytes)
+    $was.Armed -and (Test-PvmSameContent -Left $Change.New -Right $was.DisarmedBytes) -and (Get-PvmDescriptorBytesState -Bytes $Change.New).Disarmed
 }
 
 # Point the existing descriptor $Path at the stick (Get-PvmDescriptorChange, then
@@ -4558,7 +4558,8 @@ function Get-PvmDisarmChange {
 # (Get-PvmDescriptorBytesState), and no write of it is left unfinished. A missing file proves
 # nothing: a stick that was pulled out still holds the file as it was. With -Quiet a failure only
 # goes to the log, as a note, and returns $false; otherwise it throws a stop that says the VM has
-# ended and what one read of the file shows (Read-PvmDescriptorFile).
+# ended and what one read of the file shows (Read-PvmDescriptorFile). $Result['Written'] then holds
+# the bytes that the disarm wrote, when it wrote some.
 function Invoke-PvmDisarm {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -4566,6 +4567,7 @@ function Invoke-PvmDisarm {
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$Disk,
         [Parameter(Mandatory)][hashtable]$Copies,
+        [hashtable]$Result = @{},
         [switch]$Quiet
     )
     $log = $Context.LogPath
@@ -4577,6 +4579,7 @@ function Invoke-PvmDisarm {
         $change = Get-PvmDisarmChange -Path $Disk @backups -Bytes $bytes
         if ($null -ne $change) {
             Save-PvmFileChange -Change $change -LogPath $log
+            $Result['Written'] = $change.New
             Write-PvmLog -Path $log -Message "$([IO.Path]::GetFileName($Disk)): pointed away from the stick"
         } else {
             # A disarm whose old version could not be removed is disarmed, but not finished.
@@ -4811,8 +4814,9 @@ function Test-PvmVmRunningOrAssume {
 # with $Copies) as soon as it has ended. VirtualBox's background service may still hold the VM's
 # files, so for VirtualBox the launcher then waits up to 60 s for it to end and reads the disk
 # file once more: should it point at the stick again, the log says so and it is pointed away once
-# more, which the log says when it is done; a file that is not pointed away stops the launcher.
-# Should the first try to point it away fail there, it tries once more after that wait.
+# more, which the log says when it is done; a file that neither reads as pointed away nor is what
+# the disarm wrote stops the launcher. Should the first try to point it away fail there, it tries
+# once more after that wait.
 # A check whether the VM runs that fails counts as not yet started, or as still running; once the
 # checks have failed for $FailedChecks * $PollSeconds while it runs, the launcher stops watching
 # and says so. A VM that does not start stops the launcher, after the disarm; every stop that
@@ -4869,11 +4873,9 @@ function Watch-PvmVm {
     $name = [IO.Path]::GetFileName($Disk)
     # VirtualBox's background service may still hold the file, so a first try that fails there is
     # tried once more after it has ended.
-    $disarmed = Invoke-PvmDisarm -Context $Context -Disk $Disk -Copies $Copies -Quiet:($Program -eq 'VirtualBox')
+    $disarm = @{}
+    $disarmed = Invoke-PvmDisarm -Context $Context -Disk $Disk -Copies $Copies -Result $disarm -Quiet:($Program -eq 'VirtualBox')
     if ($Program -ne 'VirtualBox') { return }
-    # The file as the disarm left it, which may hold a line the launcher does not know.
-    [byte[]]$left = $null
-    if ($disarmed) { try { $left = [IO.File]::ReadAllBytes($Disk) } catch { Write-Verbose $_.Exception.Message } }
     Wait-PvmProcessExit -Name 'VBoxSVC' -TimeoutSeconds 60
     if (Invoke-PvmTestProcess -Name 'VBoxSVC') {
         Write-PvmLog -Path $log -Message "Note: VirtualBox's background service still ran 60 s after the VM ended, so the launcher read $name once more without waiting longer"
@@ -4888,7 +4890,9 @@ function Watch-PvmVm {
         return
     }
     if ($shown.Armed) { Write-PvmLog -Path $log -Message "${name}: pointed at the stick again after the VM ended" }
-    if ($shown.Armed -or -not ($shown.Disarmed -or ($null -ne $left -and (Test-PvmSameContent -Left $left -Right $shown.Bytes)))) { $null = Invoke-PvmDisarm -Context $Context -Disk $Disk -Copies $Copies }
+    # What the disarm wrote may hold a line the launcher does not know.
+    $kept = $shown.Disarmed -or ($null -ne $disarm['Written'] -and (Test-PvmSameContent -Left $disarm['Written'] -Right $shown.Bytes))
+    if ($shown.Armed -or -not $kept) { $null = Invoke-PvmDisarm -Context $Context -Disk $Disk -Copies $Copies }
 }
 
 # --- Launch ----------------------------------------------------------------------------------

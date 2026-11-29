@@ -5112,6 +5112,7 @@ Describe 'What is known of a disk file' {
 
         It 'lets the copy of the version before stay only for a disarm: <Case>' -Tag 'WindowsOnly' -ForEach @(
             @{ Case = 'a disarm'; Old = { Get-TestStickDescriptorText }; New = { Get-TestDisarmed }; Restores = 0 }
+            @{ Case = 'a disarm of a file with a line the launcher does not know'; Old = { (Get-TestStickDescriptorText) + 'ddb.x-y = "1"' }; New = { (Get-TestDisarmed) + 'ddb.x-y = "1"' }; Restores = 1 }
             @{ Case = 'an arm'; Old = { Get-TestDisarmed }; New = { Get-TestStickDescriptorText }; Restores = 1 }
             @{ Case = 'another arm'; Old = { Get-TestStickDescriptorText }; New = { (Get-TestStickDescriptorText).Replace('PhysicalDrive3', 'PhysicalDrive4') }; Restores = 1 }
             @{ Case = 'no descriptor'; Old = { '<VirtualBox a="0"/>' }; New = { '<VirtualBox a="1"/>' }; Restores = 1 }
@@ -5420,6 +5421,30 @@ Describe 'What is known of a disk file' {
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 0 -Because $result.Message
             Get-TestLog -Path $script:stick.Log | Should -Contain 'stick.vmdk: pointed away from the stick'
+        }
+
+        It 'says may of a file that became no descriptor right after its disarm: <Case>' -ForEach @(
+            @{ Case = 'other text'; Text = 'other' }, @{ Case = 'an empty file'; Text = '' }, @{ Case = 'a NUL byte'; Text = "a`0b" }
+        ) {
+            $script:text = $Text
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:checks -lt 2 }
+            # The log's line is the first thing after the write.
+            Mock -ModuleName PortableVM Write-PvmLog { if ($Message -ceq 'stick.vmdk: pointed away from the stick') { $script:changed = $true; [IO.File]::WriteAllText($script:stick.VirtualBoxDisk, $script:text) } }
+            $script:changed = $false
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $script:changed | Should -BeTrue
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeLike 'The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it may still name the stick''s disk. Start the VM only through the launcher.*'
+        }
+
+        It 'ends well when a file with such a line cannot be read for a moment after its disarm' {
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; [IO.File]::AppendAllText($script:stick.VirtualBoxDisk, "ddb.x-y = `"1`"`n"); $false }
+            $script:held = $null
+            Mock -ModuleName PortableVM Write-PvmLog { if ($Message -ceq 'stick.vmdk: pointed away from the stick') { $script:held = [IO.File]::Open($script:stick.VirtualBoxDisk, 'Open', 'Read', 'None') } }
+            Mock -ModuleName PortableVM Wait-PvmProcessExit { if ($script:held) { $script:held.Dispose() } }
+            try { $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher } finally { if ($script:held) { $script:held.Dispose() } }
+            $script:held | Should -Not -BeNullOrEmpty
+            $result.ExitCode | Should -Be 0 -Because $result.Message
         }
 
         It 'says may of a file that became no descriptor <Case>' -ForEach @(
