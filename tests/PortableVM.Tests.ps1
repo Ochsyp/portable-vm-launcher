@@ -492,6 +492,17 @@ Describe 'Host-neutral rules' {
             ConvertTo-PvmDisarmedDescriptorText -Text $disarmed | Should -BeExactly $disarmed
         }
 
+        It 'disarm every extent that the launcher reads as one that names a raw disk: <Case>' -ForEach @(
+            @{ Case = 'a byte order mark before it'; Extent = ([string]::new([char[]](0xEF, 0xBB, 0xBF)) + 'RW 9 FLAT "\\.\PhysicalDrive3" 0') }
+            @{ Case = 'a CR in its target'; Extent = "RW 9 FLAT `"\\.\Physical`rDrive3`" 0" }
+        ) {
+            $text = "$Extent`nRW 2 FLAT `"\\.\PhysicalDrive1`" 0`n"
+            @(ConvertFrom-PvmDescriptorText -Text $text | Where-Object { $_.Kind -eq 'Extent' }).Count | Should -Be 2
+            $disarmed = ConvertTo-PvmDisarmedDescriptorText -Text $text
+            $disarmed | Should -Not -Match 'PhysicalDrive|Drive3'
+            ConvertTo-PvmDisarmedDescriptorText -Text $disarmed | Should -BeExactly $disarmed
+        }
+
         It 'come back byte for byte after a disarm and an arm, and disarm the same again: <Case>' -ForEach @(
             @{ Case = 'a Windows descriptor'; Device = '\\.\PhysicalDrive1'; Spelled = '\\.\PortableVM-disarmed' }
             @{ Case = 'a Linux descriptor'; Device = '/dev/sdb'; Spelled = '/dev/PortableVM-disarmed' }
@@ -5082,6 +5093,54 @@ Describe 'What is known of a disk file' {
             @($step.Actions).Count | Should -Be 0
         }
 
+        It 'takes no step while neither of the two can be read' -Tag 'WindowsOnly' {
+            # Reads fail, but a move would work.
+            $held = [IO.File]::Open($script:file, 'Open', 'Read', 'Delete')
+            $heldOld = [IO.File]::Open("$script:file.pvm-old", 'Open', 'Read', 'Delete')
+            try { $step = Get-PvmLeftoverStep -Path $script:file } finally { $held.Dispose(); $heldOld.Dispose() }
+            $step.Problem | Should -BeExactly "A write of $script:file did not finish, and stick.vmdk.pvm-old beside it cannot be read. Close the program that holds it, then start again."
+            @($step.Actions).Count | Should -Be 0
+        }
+
+        It 'is named for a descriptor with <Case>' -ForEach @(
+            @{ Case = 'an extent that was disarmed before'; Text = "createType=`"partitionedDevice`"`nRW 9 FLAT `"\\.\PhysicalDrive3`" 0`nRW 9 FLAT `"\\.\PortableVM-disarmed`" 9`n" }
+            @{ Case = 'the Linux spelling'; Text = "createType=`"fullDevice`"`nRW 9 FLAT `"/dev/sdq`" 0`n" }
+        ) {
+            [IO.File]::WriteAllText("$script:file.pvm-old", $Text)
+            [IO.File]::WriteAllText($script:file, (ConvertTo-PvmDisarmedDescriptorText -Text $Text))
+            (Get-PvmLeftoverStep -Path $script:file).KeepsDisarmed | Should -BeTrue
+        }
+
+        It 'needs every extent disarmed, not one of them' {
+            $text = "createType=`"fullDevice`"`nRW 9 FLAT `"\\.\PhysicalDrive3`" 0`nRW 9 FLAT `"\\.\portablevm-DISARMED`" 9`n"
+            [IO.File]::WriteAllText("$script:file.pvm-old", $text)
+            [IO.File]::WriteAllText($script:file, (ConvertTo-PvmDisarmedDescriptorText -Text $text))
+            (Get-PvmLeftoverStep -Path $script:file).KeepsDisarmed | Should -BeFalse
+        }
+
+        It 'is named for no link, nor beside a new version that is not in place yet: <Case>' -ForEach @(
+            @{ Case = 'the file is a link'; Link = 0; Temp = $false }, @{ Case = 'the old version is a link'; Link = 1; Temp = $false }, @{ Case = 'a .pvm-tmp is there'; Link = -1; Temp = $true }
+        ) {
+            if ($Temp) { Write-TestFile -Path "$script:file.pvm-tmp" -Text 'x' }
+            if ($Link -ge 0) {
+                $script:link = @($script:file, "$script:file.pvm-old")[$Link]
+                # A link without the right to make one: the attribute of one is enough here.
+                Mock -ModuleName PortableVM Test-PvmLinkFile { $Path -eq $script:link }
+            }
+            (Get-PvmLeftoverStep -Path $script:file).KeepsDisarmed | Should -BeFalse
+        }
+
+        It 'is refused by the fix, with nothing moved, while <Case> cannot be read' -Tag 'WindowsOnly' -ForEach @(
+            @{ Case = 'the file'; Suffix = '' }, @{ Case = 'the old version'; Suffix = '.pvm-old' }
+        ) {
+            $context = [pscustomobject]@{ Root = $script:folder; Backups = (Join-Path $script:folder 'LauncherData'); RemovedFolder = ''; LogPath = (Join-Path $script:folder 'l.log'); Names = @{ VM = 'the VM'; Guest = 'the guest' } }
+            $step = Get-PvmLeftoverStep -Path $script:file
+            $held = [IO.File]::Open("$script:file$Suffix", 'Open', 'Read', 'Delete')
+            try { $thrown = try { Repair-PvmLeftover -Context $context -Step $step } catch { $_ } } finally { $held.Dispose() }
+            Get-PvmStopMessage -ErrorRecord $thrown | Should -BeLike 'The launcher did not remove stick.vmdk.pvm-old, *Nothing was started.'
+            @(Get-ChildItem -LiteralPath $script:folder -Recurse -File | ForEach-Object { $_.Name } | Sort-Object) | Should -BeExactly @('stick.vmdk', 'stick.vmdk.pvm-old')
+        }
+
         It 'is taken by the fix, which moves the old version aside and deletes nothing' {
             $context = [pscustomobject]@{ Root = $script:folder; Backups = (Join-Path $script:folder 'LauncherData'); RemovedFolder = ''; LogPath = (Join-Path $script:folder 'l.log'); Names = @{ VM = 'the VM'; Guest = 'the guest' } }
             Repair-PvmLeftover -Context $context -Step (Get-PvmLeftoverStep -Path $script:file)
@@ -5183,6 +5242,52 @@ Describe 'What is known of a disk file' {
             $result.Message | Should -Not -BeLike '*names the stick''s disk now*'
         }
 
+        It 'says may of a file that is no disarmed descriptor although a disarm changes nothing in it, after <Case>' -ForEach @(
+            foreach ($case in 'the VM''s end', 'a VM that did not start') {
+                @{ Case = "$case`: other text"; Ends = $case -like '*end'; Text = 'other' }
+                @{ Case = "$case`: an empty file"; Ends = $case -like '*end'; Text = '' }
+                @{ Case = "$case`: an extent without quotes"; Ends = $case -like '*end'; Text = 'RW 9 FLAT \\.\PhysicalDrive3 0' }
+            }
+        ) {
+            $script:text = $Text
+            $script:ends = $Ends
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:ends -and $script:checks -eq 1) { return $true }; [IO.File]::WriteAllText($script:stick.VMwareDisk, $script:text); $false }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            if ($Ends) {
+                $result.Message | Should -BeExactly ('The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it may still name the stick''s disk. ' +
+                    "Start the VM only through the launcher.`n`nit is not a descriptor that is pointed away from the stick")
+            } else {
+                $result.Message | Should -BeExactly ("The VM did not start in VMware within 60 s. VMware's window may say why; then start the VM again.`n`nstick.vmdk may name the stick's disk now. Start the VM only through the launcher.")
+            }
+        }
+
+        It 'names one step, and keeps the copy of the version before, when a program holds the new version only for a while' {
+            $script:late = $false
+            $script:held = $null
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:late = $script:checks -ge 2; -not $script:late }
+            Mock -ModuleName PortableVM Switch-PvmFile {
+                [IO.File]::Replace($Temp, $Path, $Old)
+                if ($script:late -and $Path -eq $script:stick.VMwareDisk) { $script:held = [IO.File]::Open($Path, 'Open', 'Read', 'None') }
+            }
+            # The program lets go once the stop forms.
+            Mock -ModuleName PortableVM Get-PvmWriteStop { $script:held.Dispose(); & (Get-Module PortableVM) { param($text) Get-PvmStopException -Message $text } "$($Values.Leftover) Nothing was started." }
+            Mock -ModuleName PortableVM Restore-PvmPreviousCopy {}
+            try { $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher } finally { if ($script:held) { $script:held.Dispose() } }
+            $result.Message | Should -BeExactly "The VM has ended, and stick.vmdk is pointed away from the stick, but its old version is still beside it.`n`nA write of $($script:stick.VMwareDisk) did not finish. To set it right, $script:removeStep."
+            Should -Invoke -CommandName Restore-PvmPreviousCopy -ModuleName PortableVM -Times 0 -Exactly
+        }
+
+        It 'says of a stick that is pulled out while its file is created that the file may name its disk, and nothing when it stayed: pulled <Pulled>' -ForEach @(@{ Pulled = $true }, @{ Pulled = $false }) {
+            [IO.File]::Delete($script:stick.VMwareDisk)
+            $script:pulled = $Pulled
+            Mock -ModuleName PortableVM New-PvmVMwareDescriptor { if ($script:pulled) { [IO.Directory]::Delete([IO.Path]::GetDirectoryName($Path), $true) }; throw [IO.IOException]::new('gone', [int]0x80070020) }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            if ($Pulled) { $result.Message | Should -BeLike '*stick.vmdk is missing now. If the stick was pulled out, the file on it may still name*' }
+            else { $result.Message | Should -Not -BeLike '*stick.vmdk is missing now*' }
+        }
+
         It 'says may, not still, of a file it cannot read after the VM''s end' {
             $script:held = $null
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -ge 2) { $script:held = [IO.File]::Open($script:stick.VMwareDisk, 'Open', 'Read', 'None'); return $false }; $true }
@@ -5265,6 +5370,20 @@ Describe 'What is known of a disk file' {
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -ge 2) { $script:held = [IO.File]::Open($script:stick.VirtualBoxDisk, 'Open', 'Read', 'None'); return $false }; $true }
             try { $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher } finally { if ($script:held) { $script:held.Dispose() } }
             $result.Message | Should -BeLike '*so it may still name the stick''s disk. Start the VM only through the launcher.*'
+        }
+
+        It 'says may of a file that became no descriptor <Case>' -ForEach @(
+            @{ Case = 'when the VM ended'; Early = $true; Text = 'other' }
+            @{ Case = 'after it was pointed away'; Early = $false; Text = 'other' }
+            @{ Case = 'after it was pointed away, with a NUL byte'; Early = $false; Text = "a`0b" }
+        ) {
+            $script:early = $Early
+            $script:text = $Text
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:early) { [IO.File]::WriteAllText($script:stick.VirtualBoxDisk, $script:text) }; $false }
+            Mock -ModuleName PortableVM Wait-PvmProcessExit { if (-not $script:early) { [IO.File]::WriteAllText($script:stick.VirtualBoxDisk, $script:text) } }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeLike 'The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it may still name the stick''s disk. Start the VM only through the launcher.*'
         }
 
         It 'says of a file at the end of a watch that failed that it is missing' {
