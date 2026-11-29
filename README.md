@@ -96,7 +96,9 @@ back, and only then takes the file's place; the replaced version stays as `<file
 until the new one reads back from there, and is then removed, with up to three tries a second
 apart. A crash or a pulled stick can leave one of these two beside the file. So can a new
 version that does not read back, or an old one that cannot be removed; then the start stops
-before the VM starts. The next start, in either hypervisor, stops at such a copy beside a VM
+before the VM starts. An old one that goes by itself after the three tries, as when the program
+that held it lets go, stops nothing when the file holds exactly what was written; the log has a
+note. The next start, in either hypervisor, stops at such a copy beside a VM
 file or beside one of its copies below `LauncherData\backups`, and names the one step to take,
 such as removing the `.pvm-tmp` or renaming the `.pvm-old` back. The step keeps the version
 from before that write, with two exceptions. Beside a copy whose `.pvm-old` repeats its file as it
