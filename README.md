@@ -427,9 +427,9 @@ three stages of this repository: `lint`, PSScriptAnalyzer in Windows PowerShell 
 `test`, every Pester test in Windows PowerShell 5.1 and in PowerShell 7 on Windows; and `system`,
 the tests not tagged `WindowsOnly`, in PowerShell 7 on Linux. A skipped test fails CI. The
 versions of Pester and PSScriptAnalyzer are those `.github/standard/bin/install-tools` pins. The
-tests mock everything that reads the PC, so they never touch a disk or a VM. The one exception
-runs only in CI's `system` stage: the tests tagged `LoopDisk` use test disks made from image files
-there. Locally:
+tests mock everything that reads the PC, so they never touch a disk or a VM. The two exceptions
+run only in CI's `system` stage: the tests tagged `LoopDisk` use test disks made from image files
+there, and those tagged `LinuxOnly` read the running Linux. Locally:
 
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-checks.ps1
