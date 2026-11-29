@@ -99,7 +99,9 @@ CI runs the standard's checks and three stages of this repository: `lint` (`ci/l
 analyzer, Windows PowerShell 5.1 on Windows), `test` (`ci/test.ps1`, every test in Windows
 PowerShell 5.1 and in PowerShell 7 on Windows) and `system` (`ci/system`, the tests that are not
 tagged `WindowsOnly`, in PowerShell 7 on Linux). Tests tagged `DesktopOnly` or `CoreOnly` hold the
-cases of one edition of PowerShell; each edition leaves out the other's.
+cases of one edition of PowerShell; each edition leaves out the other's. Tests tagged `LoopDisk`
+run only in `ci/system`, which makes their test disks with `sudo` for `losetup`, `mount` and
+`umount` and nothing else; they refuse to run outside GitHub Actions.
 
 `tools\Find-PrivateData.ps1 -History` looks for the values of the real settings file and the
 denylists in git's index and the whole history; run it by hand now and then, and before a

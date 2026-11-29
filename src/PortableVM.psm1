@@ -137,6 +137,32 @@ function Open-PvmAppendStream {
     [IO.FileStream]::new($Path, [IO.FileMode]::Append, [IO.FileAccess]::Write, $share, 4096, [IO.FileOptions]::None)
 }
 
+# Keep the text $Text, a path or a device that this run uses, out of the log, where $Name stands in
+# its place (Hide-PvmLogPlace). On Linux the stick's mount path names the user, and the log travels
+# with the stick. A text of less than two characters, such as /, hides nothing.
+function Add-PvmLogPlace {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][string]$Name
+    )
+    if ($Text.Length -lt 2) { return }
+    # Get-Variable gives the list as one object, which the pipe below takes apart.
+    $places = Get-Variable -Name PvmLogPlace -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $script:PvmLogPlace = @(@($places | Where-Object { $_ }) + [pscustomobject]@{ Text = $Text; Name = $Name })
+}
+
+# Return the log message $Message with the names of Add-PvmLogPlace in the place of its texts, the
+# longest text first. Invoke-PortableVM clears them when a run starts; on Windows there are none.
+function Hide-PvmLogPlace {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Message)
+    $places = Get-Variable -Name PvmLogPlace -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    foreach ($place in @($places | Where-Object { $_ } | Sort-Object -Property { $_.Text.Length } -Descending)) { $Message = $Message.Replace($place.Text, $place.Name) }
+    $Message
+}
+
 # Append the message $Message to the log file $Path as Format-PvmLogText gives it, with the time
 # now and this process's ID, and show it on the console. The text goes in one write through
 # Open-PvmAppendStream, which on Windows makes sure that other launcher processes can neither break
@@ -149,7 +175,7 @@ function Write-PvmLog {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][AllowEmptyString()][string]$Message
     )
-    $text = Format-PvmLogText -Time (Get-PvmNow) -ProcessId $PID -Message $Message
+    $text = Format-PvmLogText -Time (Get-PvmNow) -ProcessId $PID -Message (Hide-PvmLogPlace -Message $Message)
     Write-Host $text
     try {
         $bytes = (Get-PvmAnsiEncoding).GetBytes($text + "`r`n")
@@ -170,7 +196,8 @@ function Write-PvmLog {
 # of that name exists already, the disk is full, a path is too long, the drive is write-protected,
 # not ready or not connected, the drive reported a read or write error, or Windows cannot access
 # it; else the type of the error. Outside Windows, .NET puts the system's error number in HResult
-# as it is, which Get-PvmErrnoCause reads; on Windows such a small number is no Windows code.
+# as it is, which Get-PvmErrnoCause reads on Linux, since other systems number some errors
+# otherwise; on Windows such a small number is no Windows code.
 function Get-PvmErrorCause {
     [CmdletBinding()]
     [OutputType([string])]
@@ -187,7 +214,7 @@ function Get-PvmErrorCause {
     }
     # An HRESULT from Windows (facility 7) holds the Windows error code in its low word.
     $code = if (($exception.HResult -band 0xFFFF0000) -eq 0x80070000) { $exception.HResult -band 0xFFFF } else { 0 }
-    if ($code -eq 0 -and $exception.HResult -gt 0 -and -not (Test-PvmWindowsHost)) {
+    if ($code -eq 0 -and $exception.HResult -gt 0 -and (Test-PvmLinuxHost)) {
         $cause = Get-PvmErrnoCause -Errno $exception.HResult
         if ($cause) { return $cause }
     }
@@ -369,6 +396,16 @@ function Test-PvmWindowsHost {
     [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 }
 
+# Return whether this PC runs Linux, which alone has /proc/self beside no Windows. The Linux rules
+# ask this one function, so that tests can take either side of it on any system.
+function Test-PvmLinuxHost {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    if (Test-PvmWindowsHost) { return $false }
+    [IO.Directory]::Exists('/proc/self')
+}
+
 # --- Adapters --------------------------------------------------------------------------------
 # One function for each thing the launcher reads from or starts on this PC, so that tests can
 # mock each one. Get-Partition and Get-Disk are functions of another module, which does not see
@@ -491,13 +528,15 @@ function Invoke-PvmGetRegistryValue {
 }
 
 # Run the program $FilePath with $ArgumentList and wait for it to end. Returns its ExitCode and
-# its Output: the lines it wrote to stdout and stderr, joined with LF and trimmed.
+# its Output: the lines it wrote to stdout and stderr, or with -OutputOnly to stdout alone, joined
+# with LF and trimmed.
 function Invoke-PvmNative {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$ArgumentList = @()
+        [string[]]$ArgumentList = @(),
+        [switch]$OutputOnly
     )
     Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
     $output = @()
@@ -505,9 +544,22 @@ function Invoke-PvmNative {
     # launcher under $ErrorActionPreference Stop.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { $output = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object { "$_" }) }
-    finally { $ErrorActionPreference = $previous }
+    try {
+        if ($OutputOnly) { $output = @(& $FilePath @ArgumentList 2>$null | ForEach-Object { "$_" }) }
+        else { $output = @(& $FilePath @ArgumentList 2>&1 | ForEach-Object { "$_" }) }
+    } finally { $ErrorActionPreference = $previous }
     [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n").Trim() }
+}
+
+# Return the path of the Linux program $Name in one of the system's own folders, or '' when it is
+# in none. The search path is not asked, since a folder of the user could come first there.
+function Invoke-PvmFindProgram {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][ValidateSet('findmnt', 'lsblk', 'sync')][string]$Name)
+    Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
+    foreach ($folder in '/usr/bin/', '/bin/') { if ([IO.File]::Exists($folder + $Name)) { return ($folder + $Name) } }
+    ''
 }
 
 # Start the program $FilePath with $ArgumentList and return without waiting for it. Start-Process
@@ -629,7 +681,8 @@ function Get-PvmBackupPath {
 
 # Return the path setting $Path, written with \ or / between its names, joined to the stick folder
 # $Root. On Windows that is what Join-Path gives; elsewhere each \ becomes /, since only / parts
-# names there.
+# names there. The separator decides, not Test-PvmWindowsHost: the path must open on the system
+# that runs, also in a test that takes the rules of the other one.
 function Join-PvmStickPath {
     [CmdletBinding()]
     [OutputType([string])]
@@ -752,20 +805,33 @@ function Get-PvmDriveLetter {
 
 # --- Stick location --------------------------------------------------------------------------
 # Where the stick is mounted decides how the launcher finds its disk. On Windows that is the drive
-# letter of the launcher folder; the step "Linux host" adds the Linux kind. The launcher asks only
-# these functions, so the rest of it does not depend on drive letters.
+# letter of the launcher folder, on Linux the mount that holds the stick folder. The launcher asks
+# only these functions, so the rest of it does not depend on drive letters. On Linux the launcher
+# still stops before it asks them (Get-PvmOtherSystemMessage).
 
 # Return the location of the stick folder $Root, which holds the launcher folder $LauncherPath:
 # on Windows Kind 'DriveLetter', with the Letter in upper case (Get-PvmDriveLetter) and the Path
-# $Root; or $null where the launcher cannot find the stick's disk from it: a launcher folder
-# without a drive letter, or a system other than Windows.
+# $Root; on Linux Kind 'MountPoint', with an empty Letter, the Path $Root, and the Mount, its
+# Source, a device below /dev, its FileSystem and whether it is ReadOnly (Get-PvmLinuxMount); or
+# $null where the launcher cannot find the stick's disk from it: a launcher folder without a
+# drive letter, a folder on no mount of a whole device, such as a bind mount, a network mount or
+# the PC's own root, or another system. Throws a stop, naming the VM as $Names says, when Linux
+# cannot say.
 function Get-PvmStickLocation {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$LauncherPath,
-        [Parameter(Mandatory)][string]$Root
+        [Parameter(Mandatory)][string]$Root,
+        [hashtable]$Names = @{ VM = $null; Guest = $null }
     )
+    if (Test-PvmLinuxHost) {
+        $mount = Get-PvmLinuxMount -Path $Root -Names $Names
+        if ($null -eq $mount) { return $null }
+        return [pscustomobject]@{
+            Kind = 'MountPoint'; Letter = ''; Path = $Root; Mount = $mount.Target; Source = $mount.Source; FileSystem = $mount.FileSystem; ReadOnly = $mount.ReadOnly
+        }
+    }
     if (-not (Test-PvmWindowsHost)) { return $null }
     $letter = Get-PvmDriveLetter -Path $LauncherPath
     if (-not $letter) { return $null }
@@ -783,7 +849,8 @@ function Get-PvmRawDevice {
 # Return the Partition the stick folder at $Location (Get-PvmStickLocation) is on, its Disk and the
 # raw Device of that disk (Get-PvmRawDevice), through the adapters. Throws a stop, naming the VM
 # as $Names says (Format-PvmMessage), when Windows has no partition with the location's drive
-# letter, as for a network drive or one made with subst.
+# letter, as for a network drive or one made with subst, or when Linux cannot say or the mount is
+# not the location's any more (Get-PvmLinuxStickDevice).
 function Get-PvmStickDevice {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -791,6 +858,7 @@ function Get-PvmStickDevice {
         [Parameter(Mandatory)][pscustomobject]$Location,
         [Parameter(Mandatory)][hashtable]$Names
     )
+    if ($Location.Kind -eq 'MountPoint') { return (Get-PvmLinuxStickDevice -Location $Location -Names $Names) }
     try { $partition = Invoke-PvmGetPartition -DriveLetter $Location.Letter }
     catch {
         if ("$($_.FullyQualifiedErrorId)" -like 'CmdletizationQuery_NotFound_DriveLetter,*') {
@@ -802,6 +870,241 @@ function Get-PvmStickDevice {
     }
     $disk = Invoke-PvmGetDisk -Number $partition.DiskNumber
     [pscustomobject]@{ Partition = $partition; Disk = $disk; Device = (Get-PvmRawDevice -Disk $disk) }
+}
+
+# Return the stop of an answer of the Linux program $Program that the launcher cannot use.
+function Get-PvmLinuxAnswerStop {
+    [CmdletBinding()]
+    [OutputType([System.Exception])]
+    param([Parameter(Mandatory)][string]$Program)
+    Get-PvmStopException -Message "The launcher cannot read the answer of the program $Program, so it cannot tell which disk is the USB stick. The launcher needs it from util-linux 2.38 or newer. Nothing was started."
+}
+
+# Return the JSON answer of the Linux program $Program, findmnt or lsblk, to $ArgumentList, as an
+# object. Throws a stop, naming the VM as $Names says, when the program is missing, fails, as one
+# too old for an argument does, or answers with something else.
+function Get-PvmLinuxAnswer {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('findmnt', 'lsblk')][string]$Program,
+        [Parameter(Mandatory)][string[]]$ArgumentList,
+        [Parameter(Mandatory)][hashtable]$Names
+    )
+    $path = Invoke-PvmFindProgram -Name $Program
+    if (-not $path) {
+        throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Names -Values @{ Program = $Program } -Template (
+                    'The launcher needs the program {Program}, which this PC does not have. It is part of util-linux. Install it, then start {vm} again. Nothing was started.')))
+    }
+    $answer = Invoke-PvmNative -FilePath $path -ArgumentList $ArgumentList -OutputOnly
+    if ($answer.ExitCode -ne 0) {
+        throw (Get-PvmStopException -Message "The program $Program failed, so the launcher cannot tell which disk is the USB stick. The launcher needs it from util-linux 2.38 or newer. Nothing was started.")
+    }
+    $read = $null
+    if ($answer.Output) { try { $read = ConvertFrom-Json -InputObject $answer.Output } catch { $read = $null } }
+    if ($read -isnot [Management.Automation.PSCustomObject]) { throw (Get-PvmLinuxAnswerStop -Program $Program) }
+    $read
+}
+
+# Return whether the object $Node has the property $Name.
+function Test-PvmNodeField {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]$Node,
+        [Parameter(Mandatory)][string]$Name
+    )
+    $null -ne $Node.PSObject.Properties[$Name]
+}
+
+# Return the property $Name of the object $Node, an answer of $Program. Throws a stop when the
+# object has no such property; a null is returned as it is.
+function Get-PvmNodeField {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Node,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Program
+    )
+    if (-not (Test-PvmNodeField -Node $Node -Name $Name)) { throw (Get-PvmLinuxAnswerStop -Program $Program) }
+    $Node.PSObject.Properties[$Name].Value
+}
+
+# Return the property $Name of the lsblk object $Node as a whole number of 0 or more, which lsblk
+# writes as a number or, in older versions, as text. Throws a stop when it is none.
+function Get-PvmNodeNumber {
+    [CmdletBinding()]
+    [OutputType([int64])]
+    param(
+        [Parameter(Mandatory)]$Node,
+        [Parameter(Mandatory)][string]$Name
+    )
+    $value = Get-PvmNodeField -Node $Node -Name $Name -Program 'lsblk'
+    [int64]$number = 0
+    $read = [int64]::TryParse("$value", [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$number)
+    if (-not $read) { throw (Get-PvmLinuxAnswerStop -Program 'lsblk') }
+    [int64]$number
+}
+
+# Return the mount that holds the folder $Path on Linux, as findmnt gives it: its Target, the Source,
+# the FileSystem and whether it is ReadOnly; or $null when that is no mount of a whole device below
+# /dev other than the PC's own root. Throws a stop, naming the VM as $Names says, when findmnt
+# cannot say.
+function Get-PvmLinuxMount {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][hashtable]$Names
+    )
+    $answer = Get-PvmLinuxAnswer -Program 'findmnt' -ArgumentList '-J', '-v', '-o', 'SOURCE,TARGET,FSTYPE,OPTIONS,FSROOT', '-T', $Path -Names $Names
+    $mounts = @(Get-PvmNodeField -Node $answer -Name 'filesystems' -Program 'findmnt' | Where-Object { $null -ne $_ })
+    if ($mounts.Count -ne 1) { return $null }
+    $field = @{}
+    foreach ($name in 'source', 'target', 'fstype', 'options', 'fsroot') { $field[$name] = "$(Get-PvmNodeField -Node $mounts[0] -Name $name -Program 'findmnt')" }
+    if ($field.fsroot -cne '/' -or $field.target -ceq '/' -or -not (Test-PvmRawDeviceTarget -Target $field.source)) { return $null }
+    [pscustomobject]@{ Target = $field.target; Source = $field.source; FileSystem = $field.fstype; ReadOnly = (($field.options -split ',') -ccontains 'ro') }
+}
+
+# Return the disks of this PC as lsblk gives them on Linux, each with its partitions and what they
+# hold below children. Throws a stop, naming the VM as $Names says, when lsblk cannot say.
+function Get-PvmLinuxBlockDevice {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Names)
+    $answer = Get-PvmLinuxAnswer -Program 'lsblk' -ArgumentList '-J', '-b', '-o', 'NAME,KNAME,PATH,TYPE,PTTYPE,PTUUID,LOG-SEC,SIZE,START,DISK-SEQ,MOUNTPOINTS' -Names $Names
+    Get-PvmNodeField -Node $answer -Name 'blockdevices' -Program 'lsblk' | Where-Object { $null -ne $_ }
+}
+
+# Return the children of the lsblk object $Node, none when it has none.
+function Get-PvmNodeChild {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Node)
+    if (Test-PvmNodeField -Node $Node -Name 'children') { $Node.children | Where-Object { $null -ne $_ } }
+}
+
+# Return the places where the lsblk object $Node is mounted, [SWAP] for swap. Throws a stop when
+# lsblk does not say.
+function Get-PvmNodeMount {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Node)
+    Get-PvmNodeField -Node $Node -Name 'mountpoints' -Program 'lsblk' | Where-Object { $_ }
+}
+
+# Return whether the lsblk object $Node, or what it holds, has a part of the running system mounted.
+function Test-PvmNodeSystem {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)]$Node)
+    $system = '/', '/boot', '/boot/efi', '/efi', '/usr', '/var', '/home'
+    if (@(Get-PvmNodeMount -Node $Node | Where-Object { $system -ccontains $_ }).Count) { return $true }
+    foreach ($child in @(Get-PvmNodeChild -Node $Node)) { if (Test-PvmNodeSystem -Node $child) { return $true } }
+    $false
+}
+
+# Return the number the kernel gave the disk $Node, an lsblk object, when it was connected, as text.
+# It tells a stick that was plugged in again, which can get the same name. Throws a stop when the
+# kernel or lsblk does not give one: without it a changed stick could pass.
+function Get-PvmDiskSequence {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Node)
+    $value = if (Test-PvmNodeField -Node $Node -Name 'disk-seq') { "$($Node.'disk-seq')" } else { '' }
+    if ($value -cnotmatch '\A[1-9][0-9]*\z') {
+        throw (Get-PvmStopException -Message ('This PC does not number the disks it connects, so the launcher could not tell whether the stick was changed during a start. ' +
+                'It needs Linux 5.15 or newer and util-linux 2.38 or newer. Nothing was started.'))
+    }
+    $value
+}
+
+# Return, on Linux, what Get-PvmStickDevice returns for the mount $Location (Get-PvmStickLocation):
+# the Partition that is mounted there, its Disk, with Number its name and Sequence its plug-in
+# (Get-PvmDiskSequence), and the Device. Throws a stop, naming the VM as $Names says, when the
+# folder is not mounted as $Location has it, not on one partition of a disk, or Linux cannot say.
+function Get-PvmLinuxStickDevice {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Location,
+        [Parameter(Mandatory)][hashtable]$Names
+    )
+    $mount = Get-PvmLinuxMount -Path $Location.Path -Names $Names
+    if ($null -eq $mount -or $mount.Source -cne $Location.Source -or $mount.Target -cne $Location.Mount) {
+        throw (Get-PvmStopException -Message 'The stick is not mounted as it was when the launcher started. Nothing was started.')
+    }
+    $found = @(foreach ($node in @(Get-PvmLinuxBlockDevice -Names $Names)) {
+            if ("$(Get-PvmNodeField -Node $node -Name 'type' -Program 'lsblk')" -cne 'disk') { continue }
+            foreach ($child in @(Get-PvmNodeChild -Node $node)) {
+                if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -ceq 'part' -and "$(Get-PvmNodeField -Node $child -Name 'path' -Program 'lsblk')" -ceq $Location.Source) {
+                    [pscustomobject]@{ Disk = $node; Partition = $child }
+                }
+            }
+        })
+    if ($found.Count -ne 1) {
+        throw (Get-PvmStopException -Message 'The launcher runs from a folder that is not on a partition of a disk, so it cannot tell which disk is the USB stick. Nothing was started.')
+    }
+    $node = $found[0].Disk
+    $style = "$(Get-PvmNodeField -Node $node -Name 'pttype' -Program 'lsblk')"
+    $id = "$(Get-PvmNodeField -Node $node -Name 'ptuuid' -Program 'lsblk')"
+    $name = "$(Get-PvmNodeField -Node $node -Name 'kname' -Program 'lsblk')"
+    $device = "$(Get-PvmNodeField -Node $node -Name 'path' -Program 'lsblk')"
+    if (-not $name -or -not (Test-PvmRawDeviceTarget -Target $device)) { throw (Get-PvmLinuxAnswerStop -Program 'lsblk') }
+    $disk = [pscustomobject]@{
+        Number            = $name
+        PartitionStyle    = if ($style -ceq 'dos') { 'MBR' } else { $style.ToUpperInvariant() }
+        Signature         = if ($style -ceq 'dos' -and $id -match '\A[0-9A-Fa-f]{1,8}\z') { [Convert]::ToUInt32($id, 16) } else { [uint32]0 }
+        LogicalSectorSize = Get-PvmNodeNumber -Node $node -Name 'log-sec'
+        Size              = Get-PvmNodeNumber -Node $node -Name 'size'
+        IsBoot            = $false
+        IsSystem          = Test-PvmNodeSystem -Node $node
+        Sequence          = Get-PvmDiskSequence -Node $node
+    }
+    # The kernel counts a partition's start in sectors of 512 bytes, whatever the disk's are.
+    $partition = [pscustomobject]@{ Offset = (Get-PvmNodeNumber -Node $found[0].Partition -Name 'start') * 512; Size = Get-PvmNodeNumber -Node $found[0].Partition -Name 'size' }
+    [pscustomobject]@{ Partition = $partition; Disk = $disk; Device = $device }
+}
+
+# Return how, on Linux, a part of the stick that the VM uses is open on this PC: Uses, the words
+# 'mounted', 'used as swap' or 'opened by LVM, RAID or encryption' for the disk $Disk
+# (Get-PvmLinuxStickDevice) itself and for its partitions that start before the sector
+# $DataPartitionStart; or Problem, the cause, when the stick is not the disk of that plug-in any
+# more. Throws a stop, naming the VM as $Names says, when Linux cannot say.
+function Get-PvmLinuxVmPartitionUse {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]$Disk,
+        [Parameter(Mandatory)][int64]$DataPartitionStart,
+        [Parameter(Mandatory)][hashtable]$Names
+    )
+    $stick = @(Get-PvmLinuxBlockDevice -Names $Names | Where-Object { "$(Get-PvmNodeField -Node $_ -Name 'kname' -Program 'lsblk')" -ceq "$($Disk.Number)" })
+    if ($stick.Count -ne 1 -or (Get-PvmDiskSequence -Node $stick[0]) -cne $Disk.Sequence) {
+        return [pscustomobject]@{ Uses = @(); Problem = 'the stick was pulled out or plugged in again meanwhile' }
+    }
+    $uses = @(
+        foreach ($mount in @(Get-PvmNodeMount -Node $stick[0])) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
+        foreach ($child in @(Get-PvmNodeChild -Node $stick[0])) {
+            if ((Get-PvmNodeNumber -Node $child -Name 'start') -ge $DataPartitionStart) { continue }
+            foreach ($mount in @(Get-PvmNodeMount -Node $child)) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
+            if (@(Get-PvmNodeChild -Node $child).Count) { 'opened by LVM, RAID or encryption' }
+        }
+    )
+    [pscustomobject]@{ Uses = @($uses | Select-Object -Unique); Problem = '' }
+}
+
+# Return the message of the stop for a stick whose Data part Linux has mounted read-only, at
+# $Location (Get-PvmStickLocation), naming the VM as $Names says, or nothing. Linux does that with
+# an NTFS part that Windows or a pulled stick left open.
+function Get-PvmReadOnlyStop {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Location,
+        [Parameter(Mandatory)][hashtable]$Names
+    )
+    if ($Location.Kind -ne 'MountPoint' -or -not $Location.ReadOnly) { return }
+    Format-PvmMessage -Names $Names -Template ('The stick''s Data part is open read-only on this PC, so the launcher cannot write the VM''s files. Plug the stick into a Windows PC, ' +
+        'wait until Windows has opened it, eject it there, then start {vm} again. Nothing was started.')
 }
 
 # --- Settings --------------------------------------------------------------------------------
@@ -1243,7 +1546,10 @@ function Get-PvmStickProblem {
         [int64](($Partition.Offset + $Partition.Size) / 512) -ne $Settings['VmSectors']) {
         return 'The partition layout of the USB stick has changed; settings.psd1 needs updating. Nothing was started.'
     }
-    if ($Disk.IsBoot -or $Disk.IsSystem) { return "Disk $($Disk.Number) is this PC's Windows disk. Nothing was started." }
+    if ($Disk.IsBoot -or $Disk.IsSystem) {
+        if (-not (Test-PvmWindowsHost)) { return 'The disk the launcher runs from holds this PC''s system. Nothing was started.' }
+        return "Disk $($Disk.Number) is this PC's Windows disk. Nothing was started."
+    }
     $null
 }
 
@@ -1406,6 +1712,18 @@ function Switch-PvmFile {
     [IO.File]::Replace($Temp, $Path, $Old)
 }
 
+# On Linux, force the folder $Folder onto the disk, with the names a safe write changed in it, since
+# a new or renamed name can otherwise be lost with the power although the file's bytes are there.
+# Throws the refusal 'Sync' when the system does not confirm it. Elsewhere it does nothing.
+function Sync-PvmFolder {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Folder)
+    if (-not (Test-PvmLinuxHost)) { return }
+    $sync = Invoke-PvmFindProgram -Name 'sync'
+    $done = $sync -and (Invoke-PvmNative -FilePath $sync -ArgumentList '-f', $Folder).ExitCode -eq 0
+    if (-not $done) { throw (Get-PvmWriteException -Code 'Sync' -Message 'The system did not say that the new version is on the disk.' -Detail 'sync -f is missing or failed.') }
+}
+
 # Remove the file $Path, a copy that the same write made beside the file it wrote. Tests mock this.
 function Remove-PvmWriteCopy {
     [CmdletBinding(SupportsShouldProcess)]
@@ -1421,7 +1739,8 @@ function Remove-PvmWriteCopy {
 # reads back from its place, and when it does not, both stay for the step by hand
 # (Get-PvmLeftoverProblem). It removes only those two copies of its own. A refusal throws a
 # message that names no path, with the details in Data['PvmDetail'] and one of these codes in
-# Data['PvmWrite']: Leftover, Exists, Missing, NotAFile, ReadOnly, Link, Changed or ReadBack.
+# Data['PvmWrite']: Leftover, Exists, Missing, NotAFile, ReadOnly, Link, Changed, ReadBack or, on
+# Linux after the new version took its place, Sync (Sync-PvmFolder).
 # Errors of Windows pass on as they are. Returns '', or the name of the old version when three
 # tries a second apart could not remove it, at which the next write of the file stops.
 function Write-PvmFile {
@@ -1468,7 +1787,10 @@ function Write-PvmFile {
         if ([IO.File]::Exists($copies.Temp) -and ([IO.File]::Exists($Path) -or -not [IO.File]::Exists($copies.Old))) { Remove-PvmWriteCopy -Path $copies.Temp }
         throw
     }
-    if (-not $replace) { return '' }
+    if (-not $replace) {
+        Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path))
+        return ''
+    }
     # The new version is in place: force it, read it back, and only then remove the old one.
     $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
     try { $stream.Flush($true) } finally { $stream.Dispose() }
@@ -1476,6 +1798,7 @@ function Write-PvmFile {
         throw (Get-PvmWriteException -Code 'ReadBack' -Message 'The new version did not read back as written; the version before is still beside it.' -Detail (
                 "$Path did not read back as written after it took the file's place. $(Get-PvmLeftoverProblem -Path $Path)"))
     }
+    Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path))
     # A program that looks at the renamed old version, such as a virus scanner, can hold it for a
     # moment, so the removal gets three tries a second apart.
     for ($try = 1; $true; $try++) {
@@ -2014,6 +2337,7 @@ function Get-PvmWriteCause {
         'Link' { return 'it is a link' }
         'Changed' { return 'another program changed it after the launcher read it' }
         'ReadBack' { return 'the new version did not read back as written' }
+        'Sync' { return 'the system did not say that it is on the disk' }
     }
     Format-PvmBecause -Cause (Get-PvmPathCause -Path $Path -ErrorRecord $ErrorRecord)
 }
@@ -2868,8 +3192,8 @@ function Get-PvmVirtualBoxStorageProblem {
 
 # Return the message of the stop for a start in $Program, VMware or VirtualBox, when, on Windows,
 # a partition of the stick other than Data is mounted before the Data partition, in the part of the
-# stick the VM uses (Get-PvmMountedVmPartition), or when the partitions cannot be read; else
-# nothing. VirtualBox would take such a partition away from Windows, and in either program
+# stick the VM uses (Get-PvmMountedVmPartition), or when the partitions cannot be read; on Linux
+# when a partition there is open (Get-PvmLinuxVmPartitionUse); else nothing. VirtualBox would take such a partition away from Windows, and in either program
 # Windows refuses the guest's writes into it while it is mounted.
 function Get-PvmMountedStop {
     [CmdletBinding()]
@@ -2879,6 +3203,15 @@ function Get-PvmMountedStop {
         [Parameter(Mandatory)]$Disk,
         [Parameter(Mandatory)][ValidateSet('VMware', 'VirtualBox')][string]$Program
     )
+    if (Test-PvmLinuxHost) {
+        $open = Get-PvmLinuxVmPartitionUse -Disk $Disk -DataPartitionStart $Context.Settings['DataPartitionStart'] -Names $Context.Names
+        if ($open.Problem) {
+            return (Format-PvmMessage -Names $Context.Names -Values @{ Cause = $open.Problem } -Template 'The launcher cannot tell which partitions of the stick are open on this PC, because {Cause}. Nothing was started.')
+        }
+        if (-not $open.Uses.Count) { return }
+        return (Format-PvmMessage -Names $Context.Names -Values @{ Uses = ($open.Uses -join ', ') } -Template (
+                'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. Close it, then start {vm} again. Nothing was started.'))
+    }
     if (-not (Test-PvmWindowsHost)) { return }
     $mounted = Get-PvmMountedVmPartition -Disk $Disk -DataPartitionStart $Context.Settings['DataPartitionStart']
     if ($mounted.Problem) {
@@ -3999,13 +4332,15 @@ function Invoke-PvmVirtualBoxStart {
 # file again (Watch-PvmVm). A start that stops after the arm disarms the file before it ends.
 
 # Read the stick's identity once more, right before a disk file is pointed at it: the drive the
-# launcher runs from must still be on the disk $Context found, and that disk must still be the
-# configured stick (Get-PvmStickProblem). Throws a stop, before any write, when either changed.
+# launcher runs from must still be on the disk $Context found, on Linux also of the same plug-in
+# (Get-PvmDiskSequence), and that disk must still be the configured stick (Get-PvmStickProblem). Throws a stop, before any write, when either changed.
 function Assert-PvmStickUnchanged {
     [CmdletBinding()]
     param([Parameter(Mandatory)][pscustomobject]$Context)
     $stick = Get-PvmStickDevice -Location $Context.Location -Names $Context.Names
-    $problem = if ($stick.Disk.Number -ne $Context.StickDisk.Number) { "The drive $($Context.Location.Letter): is on disk $($stick.Disk.Number) now, not on disk $($Context.StickDisk.Number)." }
+    $problem = if ($Context.Location.Kind -eq 'MountPoint' -and ($stick.Disk.Number -cne $Context.StickDisk.Number -or $stick.Disk.Sequence -cne $Context.StickDisk.Sequence)) {
+        'It was pulled out or plugged in again meanwhile.'
+    } elseif ($stick.Disk.Number -ne $Context.StickDisk.Number) { "The drive $($Context.Location.Letter): is on disk $($stick.Disk.Number) now, not on disk $($Context.StickDisk.Number)." }
     else { Get-PvmStickProblem -Disk $stick.Disk -Partition $stick.Partition -Settings $Context.Settings }
     if ($problem) {
         # Get-PvmStickProblem ends its texts with the sentence this message ends with.
@@ -4292,7 +4627,16 @@ function Invoke-PvmLaunch {
     $problem = Get-PvmStickProblem -Disk $disk -Partition $stick.Partition -Settings $settings
     if ($problem) { throw (Get-PvmStopException -Message $problem) }
     $drive = $stick.Device
-    Write-PvmLog -Path $log -Message "Stick found: disk $($disk.Number) ($drive), drive $($Context.Location.Letter):, ID $(Get-PvmDiskSignature -Disk $disk)"
+    if ($Context.Location.Kind -eq 'MountPoint') {
+        # On Linux the log names neither the device nor the mount path.
+        Add-PvmLogPlace -Text $Context.Location.Mount -Name '<stick>'
+        Add-PvmLogPlace -Text $drive -Name '<stick disk>'
+        Write-PvmLog -Path $log -Message "Stick found: on Linux, ID $(Get-PvmDiskSignature -Disk $disk)"
+        $readOnly = Get-PvmReadOnlyStop -Location $Context.Location -Names $Context.Names
+        if ($readOnly) { throw (Get-PvmStopException -Message $readOnly) }
+    } else {
+        Write-PvmLog -Path $log -Message "Stick found: disk $($disk.Number) ($drive), drive $($Context.Location.Letter):, ID $(Get-PvmDiskSignature -Disk $disk)"
+    }
 
     Enter-PvmStep -Context $Context -Name 'choice'
     $deviceGuard = Invoke-PvmGetDeviceGuard
@@ -4374,6 +4718,9 @@ function Invoke-PortableVM {
         return [pscustomobject]@{ ExitCode = 1; Message = $message; Icon = 'Error'; Caption = 'Portable VM' }
     }
     $script:PvmLogProblem = ''
+    # The stick folder's path names the user on Linux, so the log has a name in its place there.
+    $script:PvmLogPlace = @()
+    if (-not (Test-PvmWindowsHost)) { Add-PvmLogPlace -Text $paths.Root -Name '<stick>' }
     $runText = if ($DryRun) { ' (dry run)' } else { '' }
     $lock = $null
     $owned = $false
@@ -4475,8 +4822,11 @@ function Invoke-PortableVM {
         $context.Settings = $settings
         $context.Names = @{ VM = $settings['VmDisplayName']; Guest = $settings['GuestName'] }
         $context.Caption = Get-PvmCaption -Settings $settings
-        $location = Get-PvmStickLocation -LauncherPath $LauncherPath -Root $paths.Root
+        $location = Get-PvmStickLocation -LauncherPath $LauncherPath -Root $paths.Root -Names $context.Names
         if (-not $location) {
+            if (Test-PvmLinuxHost) {
+                throw (Get-PvmStopException -Message 'The launcher runs from a folder that is not on a partition of a disk, so it cannot tell which disk is the USB stick. Nothing was started.')
+            }
             if (-not (Test-PvmWindowsHost)) {
                 throw (Get-PvmStopException -Message (Get-PvmOtherSystemMessage))
             }
