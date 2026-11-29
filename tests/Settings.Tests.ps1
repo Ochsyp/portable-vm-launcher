@@ -473,6 +473,7 @@ Describe 'Causes of errors from Linux' {
         @{ Errno = 999; Name = 'unknown'; Cause = 'an error of type IOException' }
     ) {
         Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
         $exception = [IO.IOException]::new("The file '/media/x/Ann's VM/stick.vmdk' failed.", [int]$Errno)
         $record = [Management.Automation.ErrorRecord]::new($exception, 'Test', 'NotSpecified', $null)
         Get-PvmErrorCause -ErrorRecord $record | Should -BeExactly $Cause

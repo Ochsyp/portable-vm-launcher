@@ -148,7 +148,8 @@ function Invoke-StickState {
         $noDevice = ''
         $location = $null
         if ($settings) {
-            $location = Get-PvmStickLocation -LauncherPath $launcher -Root $Target
+            # The step "Linux host 5" adds this check on Linux.
+            $location = if (Test-PvmWindowsHost) { Get-PvmStickLocation -LauncherPath $launcher -Root $Target } else { $null }
             if (-not $location) {
                 $noDevice = 'since the launcher finds the stick''s disk only by a drive letter on Windows'
             } else {

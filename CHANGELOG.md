@@ -226,6 +226,17 @@ All notable changes to this project are listed here. The format follows
   service runs, since they may hold or rewrite these files. A dry run asks nothing and changes
   nothing; it logs that a real start would ask and ends with the step, as a No would. The
   stick-check tool does not count what the fix put aside as a write that did not finish.
+- Finding the stick on Linux, the first part of request r1's Linux step. The launcher still starts
+  nothing on Linux: it stops there before it uses any of this. The stick is found by the mount that
+  holds its folder and by its disk, as `findmnt` and `lsblk` give them to a normal user, and it is
+  checked by the same identity as on Windows; a missing, failing or too old program, and an answer
+  that cannot be read, stop a start and are named. Right before the arm, the stick must also be of
+  the same plug-in, by the number the kernel gives each disk it connects; without that number a
+  start stops. A start stops while one of the VM's own partitions is mounted, swap or opened by
+  LVM, RAID or encryption, and while the Data part is read-only. A safe write also forces the
+  folder onto the disk there. On Linux the log names neither the stick's mount path, which holds
+  the user's name, nor its device. Windows starts, messages and logs stay as they are. CI tests
+  it on Linux with real programs on test disks made from image files.
 
 ### Changed
 

@@ -378,7 +378,8 @@ Describe 'Stick identity' {
 
 Describe 'Host-neutral rules' {
     It 'take the host for Windows exactly where .NET says so' {
-        Test-PvmWindowsHost | Should -Be $script:onWindows
+        # Another fact about the system than the one the function asks.
+        Test-PvmWindowsHost | Should -Be ([IO.Path]::DirectorySeparatorChar -eq '\')
     }
 
     Context 'for paths' {
@@ -413,7 +414,7 @@ Describe 'Host-neutral rules' {
             $root = Join-Path $TestDrive 'Stick'
             $backups = Join-Path $root 'LauncherData'
             $path = Join-Path (Join-Path $TestDrive 'stick') 'x.vmdk'
-            if ($script:onWindows) { Get-PvmBackupPath -Root $root -Backups $backups -Path $path -Suffix '.orig' | Should -BeExactly (Join-Path $backups 'x.vmdk.orig') }
+            Get-PvmBackupPath -Root $root -Backups $backups -Path $path -Suffix '.orig' | Should -BeExactly (Join-Path $backups 'x.vmdk.orig')
         }
     }
 
@@ -531,10 +532,11 @@ Describe 'Host-neutral rules' {
             Get-PvmStickLocation -LauncherPath $Path -Root $Root | Should -BeNullOrEmpty
         }
 
-        It 'is none on a system other than Windows, for any path' -ForEach @(
+        It 'is none on a system other than Windows and Linux, for any path' -ForEach @(
             @{ Path = 'X:\Launcher'; Root = 'X:\' }, @{ Path = '/media/user/STICK/Launcher'; Root = '/media/user/STICK' }
         ) {
             Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+            Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
             Get-PvmStickLocation -LauncherPath $Path -Root $Root | Should -BeNullOrEmpty
         }
 

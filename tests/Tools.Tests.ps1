@@ -1669,6 +1669,8 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'stick.vmdk: pointed away from the stick'; Kind = 'descriptor pointed away from the stick' }
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended, so the launcher pointed it away once more'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: Access to the path is denied.'; Kind = 'note: a disk file could not be pointed away from the stick' }
+        @{ Message = 'Note: stick.vmdk is pointed away from the stick, but the system did not say that this is on the disk: x'; Kind = 'note: a disk file is pointed away, but not confirmed on the disk' }
+        @{ Message = 'Stick found: on Linux, ID 5CA1AB1E'; Kind = 'stick found' }
         @{ Message = 'Note: the launcher could not check whether the VM runs, so it checks again: Call cancelled'; Kind = 'note: a check whether the VM runs failed' }
         @{ Message = "Note: stick.vmdk could not be read once more after VirtualBox's background service ended: Could not find file."; Kind = 'note: a disk file could not be read once more' }
         @{ Message = "Note: VirtualBox's background service still ran 60 s after the VM ended, so the launcher read stick.vmdk once more without waiting longer"; Kind = 'note: the background service still ran after the VM ended' }

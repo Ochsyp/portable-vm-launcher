@@ -271,7 +271,8 @@ function Invoke-StickSetup {
         if ($Compare -and -not $there) { throw (ConvertTo-CompareStop -Reason 'the stick has no LauncherData\settings.psd1 to compare with') }
 
         # The stick, as the launcher checks it.
-        $location = Get-PvmStickLocation -LauncherPath $launcher -Root $Target
+        # The step "Linux host 5" adds this tool on Linux.
+        $location = if (Test-PvmWindowsHost) { Get-PvmStickLocation -LauncherPath $launcher -Root $Target } else { $null }
         if (-not $location) { throw (ConvertTo-CompareStop -Reason 'the tool finds the stick''s disk only by a drive letter on Windows') }
         try { $stick = Get-PvmStickDevice -Location $location -Names @{ VM = $null; Guest = $null } }
         catch { throw (ConvertTo-CompareStop -Reason 'Windows did not say which disk the folder is on') }

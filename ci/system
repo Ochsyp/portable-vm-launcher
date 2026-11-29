@@ -5,7 +5,13 @@
 # install-tools installs the PowerShell modules for Windows only, so this script fetches the
 # Pester package that install-tools pins, checks it against install-tools' SHA-256, and unpacks it
 # without its package metadata into a folder of its own, first on the module path.
+# It also makes test disks from image files below the runner's temp folder, with a stick's layout,
+# and mounts them, for the tests tagged LoopDisk. sudo runs only losetup, mount and umount on those
+# images, and a trap undoes them, also when a test fails. Outside GitHub Actions it makes none, and
+# those tests do not run.
 set -euo pipefail
+# A failure inside $( ) ends this script too.
+shopt -s inherit_errexit
 
 top=$(git rev-parse --show-toplevel)
 pins=$top/.github/standard/bin/install-tools
@@ -17,7 +23,26 @@ if [[ -z $version || -z $sha ]]; then
 fi
 
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/system.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+mounts=()
+loops=()
+
+# Undo the mounts and the loop devices, the latest first, and remove the work folder only when none
+# is left, so that no removal reaches into a mounted disk.
+clean_up() {
+    local i left=0
+    for (( i = ${#mounts[@]} - 1; i >= 0; i-- )); do
+        # A folder is remembered before it is mounted, so it may be no mount yet. The kernel's list
+        # also has a mount that no longer answers.
+        if grep --quiet --fixed-strings " ${mounts[i]} " /proc/self/mounts; then sudo -n umount "${mounts[i]}" || left=1; fi
+    done
+    for (( i = ${#loops[@]} - 1; i >= 0; i-- )); do sudo -n losetup --detach "${loops[i]}" || left=1; done
+    if (( left )); then
+        echo "ci/system: a test disk could not be undone, so $work stays" >&2
+    else
+        rm -rf --one-file-system -- "$work"
+    fi
+}
+trap clean_up EXIT
 curl --fail --silent --show-error --location --retry 3 --output "$work/pester.nupkg" \
     "https://www.powershellgallery.com/api/v2/package/Pester/$version"
 echo "$sha  $work/pester.nupkg" | sha256sum --check --quiet -
@@ -27,5 +52,72 @@ unzip -q "$work/pester.nupkg" -d "$dir"
 rm -rf -- "$dir/_rels" "$dir/package" "$dir/[Content_Types].xml" "$dir/Pester.nuspec"
 [[ -f $dir/Pester.psd1 ]] || { echo "ci/system: the Pester package holds no Pester.psd1" >&2; exit 1; }
 
-PSModulePath="$work/modules${PSModulePath:+:$PSModulePath}" \
+# Make the test disk $1: an image with an MBR of the ID 5ca1ab1e and three partitions, the VM's 1
+# (ext4) and 2 (empty) and Data, 3, with the file system $2. Remember its loop device, in device too.
+make_disk() {
+    local image=$work/$1.img part=$work/$1.part
+    truncate --size=64M "$image"
+    printf '%s\n' 'label: dos' 'label-id: 0x5ca1ab1e' 'start=2048, size=16384, type=83' 'start=18432, size=16384, type=83' \
+        'start=34816, size=92160, type=7' | sfdisk --quiet "$image"
+    truncate --size=8M "$part"
+    mkfs.ext4 -q -F "$part"
+    dd if="$part" of="$image" bs=512 seek=2048 conv=notrunc status=none
+    rm -f -- "$part"
+    truncate --size=45M "$part"
+    case $2 in
+        ext4) mkfs.ext4 -q -F -E "root_owner=$(id -u):$(id -g)" "$part" ;;
+        ntfs) mkfs.ntfs -q -F -f -s 512 -p 34816 "$part" > /dev/null ;;
+    esac
+    dd if="$part" of="$image" bs=512 seek=34816 conv=notrunc status=none
+    rm -f -- "$part"
+    device=$(sudo -n losetup --find --show --partscan "$image")
+    loops+=("$device")
+}
+
+# Wait until partition 3 of the loop device $1 and its disk ID show to a normal user.
+wait_for_disk() {
+    local try
+    for (( try = 0; try < 30; try++ )); do
+        if [[ -b ${1}p3 && $(lsblk -dno PTUUID "$1") == 5ca1ab1e ]]; then return 0; fi
+        sleep 1
+    done
+    echo "ci/system: the test disk's partitions do not show" >&2
+    return 1
+}
+
+# Mount the device $2 with the options $3 as the type $4 at a folder named $1, and remember it.
+mount_at() {
+    mkdir -p "$work/$1"
+    mounts+=("$work/$1")
+    if ! sudo -n mount -t "$4" -o "$3" "$2" "$work/$1"; then
+        echo "ci/system: this runner cannot mount $4, so the tests cannot cover it" >&2
+        return 1
+    fi
+}
+
+list=
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    for tool in sfdisk mkfs.ext4 mkfs.ntfs; do
+        command -v "$tool" > /dev/null || { echo "ci/system: $tool is missing, so no test disk can be made" >&2; exit 1; }
+    done
+    list=$work/sticks.txt
+    own="uid=$(id -u),gid=$(id -g)"
+    for kind in ext4 ext4-vm-mounted ext4-readonly ntfs3 ntfs-3g; do
+        system=ext4
+        if [[ $kind == ntfs* ]]; then system=ntfs; fi
+        make_disk "$kind" "$system"
+        wait_for_disk "$device"
+        case $kind in
+            ext4-readonly) mount_at "$kind" "${device}p3" ro ext4 ;;
+            ext4*) mount_at "$kind" "${device}p3" rw ext4 ;;
+            *) mount_at "$kind" "${device}p3" "rw,$own" "$kind" ;;
+        esac
+        if [[ $kind == ext4-vm-mounted ]]; then mount_at "$kind-vm" "${device}p1" ro ext4; fi
+        printf '%s\t%s\n' "$kind" "$work/$kind" >> "$list"
+    done
+else
+    echo 'ci/system: not in GitHub Actions, so no test disks are made'
+fi
+
+PVM_LOOP_DISK="$list" PSModulePath="$work/modules${PSModulePath:+:$PSModulePath}" \
     pwsh -NoProfile -File "$top/tests/run-checks.ps1" -SkipAnalyzer -ExcludeTag WindowsOnly -FailOnSkip
