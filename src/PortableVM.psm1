@@ -2948,7 +2948,8 @@ function Get-PvmLinuxProcessState {
         }
         return 'Own'
     }
-    if ($status -match '(?m)^State:[ \t]+[ZXx]\b') { return 'Gone' }
+    # A process whose first thread has ended looks dead although its other threads run.
+    if ($status -match '(?m)^State:[ \t]+[ZXx]\b' -and $status -notmatch '(?m)^Threads:[ \t]+(?!1\b)\d+\b') { return 'Gone' }
     $user = [regex]::Match($status, $pattern)
     try { $own = [regex]::Match((Invoke-PvmReadSystemFile -Path '/proc/self/status'), $pattern) } catch { return 'Own' }
     if ($user.Success -and $own.Success -and $user.Groups[1].Value -cne $own.Groups[1].Value) { return 'Other' }
@@ -4351,11 +4352,12 @@ function Test-PvmSignedProgram {
     [pscustomobject]@{ Signed = $true; Why = '' }
 }
 
-# Return what a start needs to know of this PC and the VM before it chooses, read once, as
-# $Context describes them (Invoke-PvmLaunch reads the saved states into it first): each program's
-# folder (Get-PvmVMwareDir, Get-PvmVirtualBoxDir), whether it is signed by its maker and why not, on
-# Linux whether only root can change it (Test-PvmTrustedProgram), the two saved states, whether the .vmx is there, and whether the VM runs in either program. It
-# runs no VirtualBox program, which would start VirtualBox's background service.
+# Return what a start needs to know of this PC and the VM before it chooses, read once, as $Context
+# describes them (Invoke-PvmLaunch reads the saved states into it first): each program's folder
+# (Get-PvmVMwareDir, Get-PvmVirtualBoxDir), whether it is signed by its maker and why not, on Linux
+# whether only root can change it (Test-PvmTrustedProgram), the two saved states, whether the .vmx
+# is there, and whether the VM runs in either program. It runs no VirtualBox program, which would
+# start VirtualBox's background service.
 function Get-PvmStartSnapshot {
     [CmdletBinding()]
     [OutputType([pscustomobject])]

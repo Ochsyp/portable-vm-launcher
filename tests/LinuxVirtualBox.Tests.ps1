@@ -338,6 +338,8 @@ Describe 'Processes on Linux' {
         @{ Case = 'root''s'; Status = @{ 7 = "State:`tS (sleeping)`nUid:`t0`t0`t0`t0`n" }; Runs = $false }
         @{ Case = 'another user''s and own'; Status = @{ 7 = "State:`tS (sleeping)`nUid:`t1001`t1001`t1001`t1001`n"; 8 = "State:`tS (sleeping)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $true }
         @{ Case = 'own, dead'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $false }
+        @{ Case = 'own, whose first thread ended while others run'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t21`n" }; Runs = $true }
+        @{ Case = 'own, dead with its one thread'; Status = @{ 7 = "State:`tZ (zombie)`nUid:`t1000`t1000`t1000`t1000`nThreads:`t1`n" }; Runs = $false }
         @{ Case = 'own, being removed'; Status = @{ 7 = "State:`tX (dead)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $false }
         @{ Case = 'own, stopped'; Status = @{ 7 = "State:`tT (stopped)`nUid:`t1000`t1000`t1000`t1000`n" }; Runs = $true }
         @{ Case = 'gone meanwhile'; Status = @{ 7 = [IO.DirectoryNotFoundException]::new('gone') }; Runs = $false }
