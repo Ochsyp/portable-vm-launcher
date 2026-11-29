@@ -553,7 +553,8 @@ function Get-DeployLeftoverStep {
     if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return }
     $names = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | Where-Object { $_.Name -like '*.pvm-tmp' -or $_.Name -like '*.pvm-old' } |
             ForEach-Object { $_.FullName.Substring(0, $_.FullName.Length - '.pvm-tmp'.Length) } | Sort-Object -Unique)
-    foreach ($name in $names) { Get-PvmLeftoverProblem -Path $name }
+    # A copy can go between the two looks, and then there is no step.
+    foreach ($name in $names) { $step = Get-PvmLeftoverProblem -Path $name; if ($step) { $step } }
 }
 
 # Disarm the descriptor copy $Path in place (ConvertTo-PvmDisarmedDescriptorText, every other
@@ -582,7 +583,9 @@ function Set-DeployDisarmedCopy {
         $problem = Get-PvmLeftoverProblem -Path $Path
         if ($problem -or -not (Test-PvmWriteDone -Path $Path -Bytes $written)) {
             $code = if ($problem) { 'Leftover' } else { 'OldStays' }
-            throw (Get-PvmWriteException -Code $code -Message 'A copy was disarmed, but its armed version could not be removed from beside it.' -Detail $(if ($problem) { $problem } else { "$left could not be removed." }))
+            $message = if ($problem -or [IO.File]::Exists($Path)) { 'A copy was disarmed, but its armed version could not be removed from beside it.' }
+            else { 'A copy was disarmed, but it is gone now, and so is its armed version. Check the copies below LauncherData\backups\legacy.' }
+            throw (Get-PvmWriteException -Code $code -Message $message -Detail $(if ($problem) { $problem } else { "$left could not be removed." }))
         }
         Write-Verbose (Get-PvmLateOldNote -Path $Path)
     }

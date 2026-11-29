@@ -1217,17 +1217,28 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
             if ($script:tries -eq 3) { [IO.File]::Delete($Path) }
             throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
         } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
-        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings
-        $result.Applied | Should -BeTrue
+        $output = @(Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings -Verbose 4>&1)
+        @($output | Where-Object { $_ -is [Management.Automation.VerboseRecord] -and $_.Message -ceq 'Note: the old version of stick.vmdk.orig could not be removed at first, but is gone now' }).Count | Should -Be 1
+        ($output | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }).Applied | Should -BeTrue
         $script:tries | Should -Be 3
         [IO.File]::ReadAllText((Join-Path $script:legacy 'VMware\stick.vmdk.orig')) | Should -BeExactly (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
         Join-Path $script:legacy 'VMware\stick.vmdk.orig.pvm-old' | Should -Not -Exist
     }
 
+    It 'names no step of a copy whose leftover went while it looked' {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        $copy = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
+        Write-TestFile -Path $copy -Text (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
+        Write-TestFile -Path "$copy.pvm-old" -Text 'x'
+        @(Get-DeployLeftoverStep -Folder $script:legacy).Count | Should -Be 1
+        Mock Get-PvmLeftoverProblem { '' }
+        @(Get-DeployLeftoverStep -Folder $script:legacy).Count | Should -Be 0
+    }
+
     It 'stops in plain words when that version went but the copy <Case>' -ForEach @(
-        @{ Case = 'is not as written'; Set = { [IO.File]::AppendAllText($script:held, ' ') } }
-        @{ Case = 'is gone too'; Set = { [IO.File]::Delete($script:held) } }
-        @{ Case = 'is the armed version again'; Set = { [IO.File]::WriteAllText($script:held, (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')) } }
+        @{ Case = 'is not as written'; Set = { [IO.File]::AppendAllText($script:held, ' ') }; Cause = 'A copy was disarmed, but its armed version could not be removed from beside it' }
+        @{ Case = 'is gone too'; Set = { [IO.File]::Delete($script:held) }; Cause = 'A copy was disarmed, but it is gone now, and so is its armed version. Check the copies below LauncherData\backups\legacy' }
+        @{ Case = 'is the armed version again'; Set = { [IO.File]::WriteAllText($script:held, (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')) }; Cause = 'A copy was disarmed, but its armed version could not be removed from beside it' }
     ) {
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
         Mock Import-DeployModule {}
@@ -1243,7 +1254,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
         $thrown = try { $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } catch { $_ }
         $thrown.Exception.Message | Should -BeLike ('The migration stopped part way, but the launcher in Launcher still works with Launcher\settings.psd1. Run the same command again to finish it. ' +
-            'Cause: A copy was disarmed, but its armed version could not be removed from beside it (-Verbose shows the details).')
+            "Cause: $Cause (-Verbose shows the details).")
         $thrown.Exception.Message | Should -Not -BeLike '*Cannot bind*'
         $thrown.Exception.Message.Contains($script:target) | Should -BeFalse
     }

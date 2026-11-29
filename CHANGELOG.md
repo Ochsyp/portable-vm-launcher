@@ -362,7 +362,10 @@ All notable changes to this project are listed here. The format follows
   pointed at the stick; the deploy's migration stopped part way. Where it must not go on and no step
   is there, the launcher says "The launcher could not write the copy ..., because its version before
   could not be removed from beside it, so it did not rewrite ...." The note of a copy that was put
-  back is the one above, when its old version is gone.
+  back is the one above when its old version is gone and the copy is whole; when that cannot be
+  told, "Note: the launcher could not tell whether ... was put back as it was before the failed
+  rewrite, because its version before could not be removed from beside it at first." The deploy tool
+  says when a copy it disarmed is gone, and names no step for a leftover that went meanwhile.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records

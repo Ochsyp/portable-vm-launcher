@@ -2460,7 +2460,7 @@ function Restore-PvmPreviousCopy {
         if (-not $left) { return }
         $note = if (Get-PvmLeftoverProblem -Path $BackupPath) { "Note: $left could not be removed after the copy was put back; the next start stops at it and names the step to take." }
         elseif (Test-PvmWriteDone -Path $BackupPath -Bytes $Previous.Replaced) { Get-PvmLateOldNote -Path $BackupPath }
-        else { "Note: $BackupPath could not be put back as it was before the failed rewrite, because its version before could not be removed from beside it." }
+        else { "Note: the launcher could not tell whether $BackupPath was put back as it was before the failed rewrite, because its version before could not be removed from beside it at first." }
         Write-PvmLog -Path $LogPath -Message $note
     } catch {
         Write-PvmLog -Path $LogPath -Message "Note: $BackupPath could not be put back as it was before the failed rewrite, because $(Get-PvmWriteCause -ErrorRecord $_ -Path $BackupPath)."

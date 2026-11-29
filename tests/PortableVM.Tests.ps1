@@ -5922,7 +5922,8 @@ Describe 'An old version of a backup copy that goes by itself' {
             $change = New-TestCopyChange
             Set-TestLateCopy
             $script:after = {}
-            Mock -ModuleName PortableVM Test-PvmWriteDone { $false }
+            # It goes right after a look that found it there; the stop then has the step of that look.
+            Mock -ModuleName PortableVM Test-PvmWriteDone { throw 'Not asked while a step is there.' }
             Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeLike 'A write of *stick.vmdk.previous.orig did not finish.*Nothing was started.'
         }
 
@@ -5940,12 +5941,29 @@ Describe 'An old version of a backup copy that goes by itself' {
         It 'promises no step after a copy is put back when none is there: <Case>' -ForEach @(
             @{ Case = 'the copy differs'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::AppendAllText($script:copy, ' ') } }
             @{ Case = 'the copy is gone'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::Delete($script:copy) } }
+            @{ Case = 'the folder cannot be listed'; Set = { [IO.File]::Delete("$script:copy.pvm-old") } }
         ) {
             Write-TestFile -Path $script:copy -Text 'written'
             Set-TestLateCopy
             $script:after = $Set
+            if ($Case -eq 'the folder cannot be listed') { Mock -ModuleName PortableVM Get-PvmFolderName { throw [IO.IOException]::new('The device is not ready.', [int]0x80070015) } }
             Restore-PvmPreviousCopy -Previous ([pscustomobject]@{ Replaced = (Get-TestByteArray 'before'); Written = (Get-TestByteArray 'written') }) -BackupPath $script:copy -LogPath $script:log
-            @(Get-TestLog -Path $script:log) | Should -BeExactly @("Note: $script:copy could not be put back as it was before the failed rewrite, because its version before could not be removed from beside it.")
+            @(Get-TestLog -Path $script:log) | Should -BeExactly @("Note: the launcher could not tell whether $script:copy was put back as it was before the failed rewrite, because its version before could not be removed from beside it at first.")
+        }
+
+        It 'works at the next start after a stop in plain words, and the copy is right then: <Case>' -ForEach @(
+            @{ Case = 'the copy differed'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::AppendAllText($script:copy, ' ') } }
+            @{ Case = 'the copy was gone'; Set = { [IO.File]::Delete("$script:copy.pvm-old"); [IO.File]::Delete($script:copy) } }
+            @{ Case = 'the copy was the old version again'; Set = { [IO.File]::Delete($script:copy); [IO.File]::Move("$script:copy.pvm-old", $script:copy) } }
+        ) {
+            $change = New-TestCopyChange
+            Set-TestLateCopy
+            $script:after = $Set
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeLike $script:mainText
+            $script:on = $false
+            Get-TestThrown { Save-PvmFileChange -Change $change -LogPath $script:log } | Should -BeExactly ''
+            [IO.File]::ReadAllText($script:file) | Should -BeExactly (& $script:disarmedText)
+            [IO.File]::ReadAllText($script:copy) | Should -BeExactly (& $script:disarmedText)
         }
 
         It 'writes no note when the old version goes as always' {
@@ -6025,4 +6043,3 @@ Describe 'An old version of a backup copy that goes by itself' {
         }
     }
 }
-
