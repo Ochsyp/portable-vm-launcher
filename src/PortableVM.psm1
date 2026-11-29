@@ -3865,9 +3865,11 @@ function Confirm-PvmResume {
 # Stop a VMware start unless the .vmx settings in $Context.VMwareState hold uuid.action = "keep"
 # and suspend.disabled = "TRUE", naming the line to set. A suspend, which can only be from before
 # suspend.disabled was set and which VMware still resumes with it, is resumed only after
-# Confirm-PvmResume. A dry run logs each stop and carries on.
+# Confirm-PvmResume, and not on a PC that is too small for it (Get-PvmSmallPcStop). A dry run logs
+# each stop and carries on, and returns the one for the PC's memory.
 function Assert-PvmVMwareReady {
     [CmdletBinding()]
+    [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$Vmx
@@ -3887,7 +3889,7 @@ function Assert-PvmVMwareReady {
         # A state that does not fit the PC stops before the question, which SavedStatePolicy can refuse.
         if ($Context.Settings['SavedStatePolicy'] -eq 'Ask') {
             $small = Get-PvmSmallPcStop -Context $Context -Vmx (Read-PvmFileOrNull -Path $Vmx) -Saved
-            if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
+            if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small; $small }
         }
         $question = Format-PvmMessage -Names $Context.Names -Template "{VM} is suspended in VMware. Resume it only if the stick has not been booted any other way since the suspend; otherwise the resume can corrupt {guest}'s disk.`n`nResume {vm} now?"
         Confirm-PvmResume -Context $Context -Program 'VMware' -Question $question
@@ -3930,6 +3932,20 @@ function ConvertFrom-PvmProcSize {
     [pscustomobject]@{ Cores = $cores.Count; Threads = $threads; MemoryMB = $number['MemTotal']; FreeMB = $number['MemAvailable'] }
 }
 
+# Return this PC's size (Invoke-PvmGetHostSize), or $null when it cannot be read, as the run of
+# $Context read it first, since Windows takes a second or more for it.
+function Get-PvmPcSize {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][pscustomobject]$Context)
+    if ($null -eq $Context.PSObject.Properties['PcSize']) {
+        $pc = $null
+        try { $pc = Invoke-PvmGetHostSize } catch { $pc = $null }
+        $Context | Add-Member -NotePropertyName 'PcSize' -NotePropertyValue $pc
+    }
+    $Context.PcSize
+}
+
 # Return the bytes of the file $Path, or $null when it is missing or cannot be read.
 function Read-PvmFileOrNull {
     [CmdletBinding()]
@@ -3938,16 +3954,13 @@ function Read-PvmFileOrNull {
     try { , [IO.File]::ReadAllBytes($Path) } catch { $null }
 }
 
-# Return whether the small-PC stop of the saved state $State was looked at before the question
-# whether to resume it, which is asked when SavedStatePolicy in $Context's settings is Ask.
-function Test-PvmSavedChecked {
+# Return the bytes of VirtualBox.xml, $Path, or $null when it is missing, and on Windows, where no
+# stop reads it. One that cannot be read is an error, since a setting in it can stop a start.
+function Read-PvmLinuxRegistry {
     [CmdletBinding()]
-    [OutputType([bool])]
-    param(
-        [Parameter(Mandatory)][pscustomobject]$Context,
-        [Parameter(Mandatory)][pscustomobject]$State
-    )
-    $State.State -eq 'Saved' -and $Context.Settings['SavedStatePolicy'] -eq 'Ask'
+    [OutputType([byte[]], [array])]
+    param([Parameter(Mandatory)][string]$Path)
+    if ((Test-PvmLinuxHost) -and [IO.File]::Exists($Path)) { , [IO.File]::ReadAllBytes($Path) } else { $null }
 }
 
 # Return the memory that the .vmx bytes $Vmx give the VM, in MB, or 0 when they do not say: no
@@ -3977,11 +3990,12 @@ function Get-PvmVboxMemory {
     )
     [int64]$memory = 0
     $another = $false
+    if ($null -eq $Vbox -or -not $Vbox.Count) { return [pscustomobject]@{ MB = [int64]0; Another = $false } }
     try {
         $settings = New-Object System.Xml.XmlReaderSettings
         $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
         foreach ($bytes in @(, $Registry) + @(, $Vbox)) {
-            if ($null -eq $bytes) { continue }
+            if ($null -eq $bytes -or -not $bytes.Count) { continue }
             $reader = [System.Xml.XmlReader]::Create([IO.MemoryStream]::new([byte[]]$bytes), $settings)
             try {
                 $document = New-Object System.Xml.XmlDocument
@@ -4003,7 +4017,8 @@ function Get-PvmVboxMemory {
 # of its memory with the VM running, which gets what the bytes of its file say as the start leaves
 # it, the .vmx $Vmx or the .vbox $Vbox (Get-PvmVmxMemory, Get-PvmVboxMemory), whatever sized it; else
 # nothing. $Why is why the start leaves the size, when it does, and -Saved that the VM has a saved
-# state. What cannot be read stops nothing on Windows; on Linux, where the file can come from another
+# state. Auto, which gives the VM 4 GB at least, is named only to a PC that it would not stop on.
+# What cannot be read stops nothing on Windows; on Linux, where the file can come from another
 # PC, it stops, as does a setting that gives the VM another size, also in VirtualBox.xml, $Registry.
 function Get-PvmSmallPcStop {
     [CmdletBinding()]
@@ -4017,8 +4032,7 @@ function Get-PvmSmallPcStop {
         [switch]$Saved
     )
     $linux = Test-PvmLinuxHost
-    $pc = $null
-    try { $pc = Invoke-PvmGetHostSize } catch { $pc = $null }
+    $pc = Get-PvmPcSize -Context $Context
     if ($null -eq $pc -or $pc.Cores -lt 1 -or $pc.Threads -lt 1 -or $pc.MemoryMB -lt 1) {
         if (-not $linux) { return }
         return (Format-PvmMessage -Names $Context.Names -Template 'The launcher cannot read this PC''s processors and memory, so it cannot tell whether {vm} fits this PC. Nothing was started.')
@@ -4043,7 +4057,7 @@ function Get-PvmSmallPcStop {
     $sizing = $Context.Settings['VmSizing']
     $reason = if ($Saved) { ' {VM} has a saved state, which needs the memory it was saved with; resume it on a PC with more memory.' }
     elseif ($Why -and $sizing -ne 'Off') { ' The launcher left {vm}''s size as it is, because {Why}.' }
-    elseif (@('Off', 'Fixed') -contains $sizing) { ' VmSizing in settings.psd1 is {Sizing}; Auto fits {vm} to the PC.' }
+    elseif (@('Off', 'Fixed') -contains $sizing -and $pc.MemoryMB -ge 6144) { ' VmSizing in settings.psd1 is {Sizing}; Auto fits {vm} to the PC.' }
     else { '' }
     Format-PvmMessage -Names $Context.Names -Values @{ Size = $memory; Total = $pc.MemoryMB; Why = $Why; Sizing = $sizing } -Template (
         "This PC has too little memory for {vm}: it would get {Size} MB of {Total} MB, and the PC must keep at least 2048 MB.$reason Nothing was started.")
@@ -4075,7 +4089,7 @@ function Get-PvmVmSize {
 # Return the size the VM gets now, as the settings in $Context say: Why, the reason to leave the
 # size as it is, or Cpus, MemoryMB, Detail for the log line and Notes, the lines to log after it.
 # VmSizing Off leaves it; Fixed gives VmCpus and VmMemoryGB; Auto, the default, gives the rule's
-# size for this PC (Get-PvmVmSize, Invoke-PvmGetHostSize).
+# size for this PC (Get-PvmVmSize, Get-PvmPcSize).
 function Get-PvmVmSizeTarget {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4085,8 +4099,7 @@ function Get-PvmVmSizeTarget {
     if ($settings['VmSizing'] -eq 'Fixed') {
         return [pscustomobject]@{ Why = ''; Cpus = [int]$settings['VmCpus']; MemoryMB = [int64]$settings['VmMemoryGB'] * 1024; Detail = '(VmSizing Fixed)'; Notes = @() }
     }
-    $pc = $null
-    try { $pc = Invoke-PvmGetHostSize } catch { $pc = $null }
+    $pc = Get-PvmPcSize -Context $Context
     if ($null -eq $pc -or $pc.Cores -lt 1 -or $pc.Threads -lt 1 -or $pc.MemoryMB -lt 1) { return [pscustomobject]@{ Why = 'this PC''s cores and memory cannot be read' } }
     $size = Get-PvmVmSize -Cores $pc.Cores -Threads $pc.Threads -MemoryMB $pc.MemoryMB -MaxCpus $settings['VmMaxCpus'] -MaxMemoryGB $settings['VmMaxMemoryGB']
     $notes = @(
@@ -4735,18 +4748,17 @@ function Invoke-PvmVMware {
     if ($Context.VmFiles.VMwareProblem) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $Context.VmFiles.VMwareProblem }
     foreach ($problem in @(Get-PvmMountedStop -Context $Context -Disk $Context.StickDisk -Program 'VMware')) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $problem }
     $layout = Get-PvmStartLayout -Context $Context -Drive $Drive
-    Assert-PvmVMwareReady -Context $Context -Vmx $vmx
+    $said = "$(Assert-PvmVMwareReady -Context $Context -Vmx $vmx)"
 
     Enter-PvmStep -Context $Context -Name 'files'
     Assert-PvmStickUnchanged -Context $Context
     # The VM's size (request r9), in the .vmx.
     $sizeResult = @{}
     $size = Get-PvmVMwareSizeChange -Context $Context -Vmx $vmx -Result $sizeResult
-    if (-not (Test-PvmSavedChecked -Context $Context -State $Context.VMwareState)) {
-        $vmxBytes = if ($null -ne $size) { , $size.New } else { , (Read-PvmFileOrNull -Path $vmx) }
-        $small = Get-PvmSmallPcStop -Context $Context -Vmx $vmxBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VMwareState.State -eq 'Saved')
-        if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
-    }
+    # The file as the start would leave it, also when a question waited since a look before it.
+    $vmxBytes = if ($null -ne $size) { , $size.New } else { , (Read-PvmFileOrNull -Path $vmx) }
+    $small = Get-PvmSmallPcStop -Context $Context -Vmx $vmxBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VMwareState.State -eq 'Saved')
+    if ($small -and $small -cne $said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
     if ($null -ne $size) { Save-PvmFileChange -Change $size -LogPath $log -WhatIf:$Context.DryRun }
     # The disk file the .vmx attaches (Resolve-PvmVMwareFile); a dry run that found none has
     # nothing to point at the stick.
@@ -4937,13 +4949,14 @@ function Invoke-PvmVirtualBox {
 
     # The launcher records no VirtualBox save yet, so every saved state asks before it is resumed,
     # after the checks that can still stop the start and before the first write.
+    $said = ''
     if ($Context.VirtualBoxState.State -eq 'Saved') {
         # A state that does not fit the PC stops before the question, which SavedStatePolicy can refuse.
         if ($settings['SavedStatePolicy'] -eq 'Ask') {
             $savedVbox = Read-PvmFileOrNull -Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox'])
-            $savedRegistry = if (Test-PvmLinuxHost) { , (Read-PvmFileOrNull -Path (Join-Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome']) 'VirtualBox.xml')) } else { $null }
-            $small = Get-PvmSmallPcStop -Context $Context -Vbox $savedVbox -Registry $savedRegistry -Saved
-            if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
+            $savedRegistry = Read-PvmLinuxRegistry -Path (Join-Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome']) 'VirtualBox.xml')
+            $said = "$(Get-PvmSmallPcStop -Context $Context -Vbox $savedVbox -Registry $savedRegistry -Saved)"
+            if ($said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $said }
         }
         $question = Format-PvmMessage -Names $names -Template "{VM} has a saved state in VirtualBox that this launcher did not record. Resume it only if the stick has not been booted any other way since the save; otherwise the resume can corrupt {guest}'s disk.`n`nResume {vm} now?"
         Confirm-PvmResume -Context $Context -Program 'VirtualBox' -Question $question
@@ -4968,13 +4981,12 @@ function Invoke-PvmVirtualBox {
     $sizeResult = @{}
     $vboxChange = Add-PvmVirtualBoxSizeChange -Context $Context -Vbox $vbox -Change $vboxChange @vboxCopies -Result $sizeResult
     $registryChange = Get-PvmDriveLetterChange -Path $registry -BackupPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup') -PreviousPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') @letters
-    if (-not (Test-PvmSavedChecked -Context $Context -State $Context.VirtualBoxState)) {
-        # Both files as the start would leave them; on Windows only the .vbox counts.
-        $vboxBytes = if ($null -ne $vboxChange) { , $vboxChange.New } else { , (Read-PvmFileOrNull -Path $vbox) }
-        $registryBytes = if (-not (Test-PvmLinuxHost)) { $null } elseif ($null -ne $registryChange) { , $registryChange.New } else { , (Read-PvmFileOrNull -Path $registry) }
-        $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VirtualBoxState.State -eq 'Saved')
-        if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
-    }
+    # Both files as the start would leave them, also when a question waited since a look before it;
+    # on Windows only the .vbox counts.
+    $vboxBytes = if ($null -ne $vboxChange) { , $vboxChange.New } else { , (Read-PvmFileOrNull -Path $vbox) }
+    $registryBytes = if ($null -ne $registryChange -and (Test-PvmLinuxHost)) { , $registryChange.New } else { , (Read-PvmLinuxRegistry -Path $registry) }
+    $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VirtualBoxState.State -eq 'Saved')
+    if ($small -and $small -cne $said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
     $changes = @(@(
             $vboxChange
             $registryChange

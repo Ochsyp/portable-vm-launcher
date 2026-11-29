@@ -640,10 +640,24 @@ Describe 'A PC that is too small, on Linux' {
         Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox $Tag) | Should -BeLike 'This PC has too little memory for the VM: it would get 16384 MB of 11776 MB*'
     }
 
-    It 'stops nothing on Windows, whatever the numbers' {
+    It 'stops on Windows only at numbers that it reads: <Case>' -ForEach @(
+        @{ Case = 'too large'; Tag = '<Memory RAMSize="16384"/>'; Error = $false; Stops = $true }
+        @{ Case = 'fits'; Tag = '<Memory RAMSize="4096"/>'; Error = $false; Stops = $false }
+        @{ Case = 'no memory'; Tag = ''; Error = $false; Stops = $false }
+        @{ Case = 'a setting that changes it'; Tag = '<Memory RAMSize="16384"/><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="1"/></ExtraData>'; Error = $false; Stops = $false }
+        @{ Case = 'no size of the PC'; Tag = '<Memory RAMSize="16384"/>'; Error = $true; Stops = $false }
+    ) {
         Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
-        Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'not asked' }
-        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '') | Should -BeNullOrEmpty
+        if ($Error) { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'no' } }
+        $text = Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox $Tag)
+        if ($Stops) { $text | Should -BeLike 'This PC has too little memory for the VM: it would get 16384 MB of 11776 MB*' } else { $text | Should -BeNullOrEmpty }
+    }
+
+    It 'takes no memory from VirtualBox.xml for a .vbox that is gone or empty' {
+        $registry = [Text.Encoding]::UTF8.GetBytes('<VirtualBox><Memory RAMSize="5"/></VirtualBox>')
+        foreach ($vbox in $null, [byte[]]@()) {
+            Get-PvmSmallPcStop -Context $script:context -Vbox $vbox -Registry $registry | Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
+        }
     }
 }
 
@@ -752,6 +766,22 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Confirm-PvmResume { $script:asked = $true }
         Get-TestStop $script:run | Should -BeExactly $Expect
         $script:asked | Should -BeFalse
+        $script:order | Should -BeNullOrEmpty
+    }
+
+    It 'needs nothing in VirtualBox.xml, but stops when it cannot be read: <State>' -ForEach @(@{ State = 'Saved' }, @{ State = 'NotSaved' }) {
+        $script:context.VirtualBoxState.State = $State
+        $script:context.Settings['SavedStatePolicy'] = 'Ask'
+        Mock -ModuleName PortableVM Confirm-PvmResume {}
+        $xml = Join-Path $script:folder 'VirtualBox/VirtualBox.xml'
+        [IO.File]::WriteAllText($xml, '')
+        & $script:run | Should -BeExactly 'Started'
+        $script:order = @()
+        [IO.File]::WriteAllText($xml, '<VirtualBox/>')
+        # Another program holds it for the first look only.
+        $script:hold = [IO.File]::Open($xml, 'Open', 'ReadWrite', 'None')
+        Mock -ModuleName PortableVM Confirm-PvmResume { $script:hold.Dispose() }
+        try { { & $script:run } | Should -Throw } finally { $script:hold.Dispose() }
         $script:order | Should -BeNullOrEmpty
     }
 

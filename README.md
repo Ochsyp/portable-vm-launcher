@@ -50,7 +50,7 @@ Before every start the launcher:
   or when the PC's numbers cannot be read, and says why. `VmSizing = 'Off'` leaves the VM's file
   alone; `'Fixed'` sets `VmCpus` and `VmMemoryGB` on every PC. Keep the guest's own hibernation
   off: a guest that hibernated with more memory may not wake with less;
-- stops before it writes a VM file, and before it asks about a saved state, when the PC would keep
+- stops before a start rewrites a VM file or asks about a saved state, when the PC would keep
   less than 2 GB of its memory with the VM running, whatever sized the VM, and says why. A saved
   state that is too large for the PC stays as it is, to be resumed on a PC with more memory. When
   the PC's or the VM's memory cannot be read, a start on Windows goes on;

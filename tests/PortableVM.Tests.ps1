@@ -6128,6 +6128,9 @@ Describe 'A PC that is too small for the VM' {
         @{ Program = 'VMware'; Case = 'the .vmx is read-only'; Setup = { Set-ItemProperty -LiteralPath $script:stick.Vmx -Name IsReadOnly -Value $true }; Why = 'the .vmx, or its copy below LauncherData\backups, is read-only or a link, which the launcher does not rewrite' }
         @{ Program = 'VMware'; Case = 'the .vmx sets the CPUs twice'; Setup = { Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'numvcpus' -Add 'numvcpus = "6"', 'numvcpus = "5"') }; Why = 'the .vmx sets numvcpus more than once' }
         @{ Program = 'VMware'; Case = 'the CPUs are in a form it does not change'; Setup = { Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'numvcpus' -Add 'numvcpus = 6') }; Why = 'the .vmx sets numvcpus in a form the launcher does not change' }
+        @{ Program = 'VMware'; Case = 'the memory is in a form it does not change'; Setup = { Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'memsize' -Add 'memsize = 16384') }; Why = 'the .vmx sets memsize in a form the launcher does not change' }
+        @{ Program = 'VirtualBox'; Case = 'it has no CPU element'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, ([IO.File]::ReadAllText($script:stick.Vbox) -replace '<CPU\b[^>]*/>', '')) }; Why = 'the .vbox has no CPU or Memory element of its own' }
+        @{ Program = 'VirtualBox'; Case = 'it has two Memory elements'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('<Memory RAMSize="16384"/>', '<Memory RAMSize="5000"/><Memory RAMSize="16384"/>')) }; Why = 'the .vbox has no CPU or Memory element of its own' }
         @{ Program = 'VirtualBox'; Case = 'the .vbox holds snapshots'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('  </Machine>', '  <Snapshot name="x"/></Machine>')) }; Why = 'the .vbox holds snapshots, whose hardware the launcher leaves as it is' }
         @{ Program = 'VirtualBox'; Case = 'IOAPIC is off'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('<IOAPIC enabled="true"/>', '<IOAPIC enabled="false"/>')) }; Why = 'IOAPIC is off in the .vbox, which more than one CPU needs' }
     ) {
@@ -6140,6 +6143,54 @@ Describe 'A PC that is too small for the VM' {
         @(Get-TestAllFile) | Should -BeExactly $before
         Assert-TestNothingStarted
         Get-TestLog -Path $script:stick.Log | Should -Contain "VM size left as it is, because $Why."
+    }
+
+    It 'names the free space of the stick, when the size stays for it: <Case>' -ForEach @(
+        @{ Case = 'too little'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetFreeSpace { [int64]1GB } }; Why = 'the stick has too little free space for VMware''s memory file of the larger size' }
+        @{ Case = 'unreadable'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetFreeSpace { throw 'no' } }; Why = 'the free space on the stick cannot be read' }
+    ) {
+        Initialize-TestSmallPc -Program 'VMware' -PC 8192 -File 6400 -Change @{ VmSizing = 'Fixed'; VmCpus = 4; VmMemoryGB = 7 }
+        & $Set
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeExactly (& $script:smallText 6400 8192 " The launcher left the VM's size as it is, because $Why.")
+    }
+
+    It 'does not name Auto where Auto would stop too: VmSizing <Sizing>, <PC> MB' -ForEach @(
+        @{ Sizing = 'Off'; PC = 6143; Names = $false }, @{ Sizing = 'Fixed'; PC = 6143; Names = $false }, @{ Sizing = 'Off'; PC = 6144; Names = $true }, @{ Sizing = 'Fixed'; PC = 6144; Names = $true }
+    ) {
+        $change = @{ VmSizing = $Sizing }
+        if ($Sizing -eq 'Fixed') { $change.VmCpus = 4; $change.VmMemoryGB = 5 }
+        Initialize-TestSmallPc -Program 'VMware' -PC $PC -File 5120 -Change $change
+        $extra = if ($Names) { " VmSizing in settings.psd1 is $Sizing; Auto fits the VM to the PC." } else { '' }
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeExactly (& $script:smallText 5120 $PC $extra)
+    }
+
+    It 'reads the PC''s size once, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 16384
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).ExitCode | Should -Be 0
+        Should -Invoke -CommandName Invoke-PvmGetHostSize -ModuleName PortableVM -Times 1 -Exactly
+    }
+
+    It 'stops whatever VirtualBox.xml says, also when its drive letters change' {
+        Initialize-TestSmallPc -Program 'VirtualBox' -PC 5120
+        [IO.File]::WriteAllText($script:stick.VirtualBoxXml, [IO.File]::ReadAllText($script:stick.VirtualBoxXml).Replace('</MachineRegistry>', '</MachineRegistry><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="1"/></ExtraData>'))
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.Message | Should -BeExactly (& $script:smallText 4096 5120)
+        Get-TestLog -Path $script:stick.Log | Should -Not -Contain 'VirtualBox.xml: drive letter OK'
+    }
+
+    It 'looks again after the question, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 8192 -File 6144
+        if ($Program -eq 'VMware') { Write-TestFile -Path $script:stick.Vmx -Text ([IO.File]::ReadAllText($script:stick.Vmx) + 'checkpoint.vmState = "Test VM.vmss"' + "`r`n") }
+        else { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('OSType="Debian_64"', 'OSType="Debian_64" stateFile="Snapshots\x.sav"')) }
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -AskResume {
+            $script:asked = $true
+            foreach ($file in $script:stick.Vmx, $script:stick.Vbox) { [IO.File]::WriteAllText($file, [IO.File]::ReadAllText($file).Replace('6144', '7000')) }
+            $true
+        }
+        $script:asked | Should -BeTrue
+        $result.ExitCode | Should -Be 1
+        $result.Message | Should -BeExactly (& $script:smallText 7000 8192 $script:savedText)
+        Assert-TestNothingStarted
     }
 
     It 'starts when a size that stays fits, although the one it would set does not' {
