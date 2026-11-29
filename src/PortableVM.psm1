@@ -1595,7 +1595,10 @@ function Get-PvmWriteCopyPath {
 # crash or a pulled stick cut it off, which the copies left beside it show (Get-PvmWriteCopyPath),
 # or '' when there are none. The step keeps the version from before that write: the file itself,
 # or the old version beside it, which the write found unchanged. So it is right also when the new
-# version did not read back from its place, and the next run makes its change again. $Current, for
+# version did not read back from its place, and the next run makes its change again. The one
+# exception is a descriptor that is whole and pointed away from the stick
+# (Get-PvmDisarmedRewrite): it stays, and its old version, which names the stick's disk, goes. When
+# one of the two cannot be read, such a step does not guess. $Current, for
 # a copy below the backups, is that copy as it would be made of its file now: an old version that
 # holds exactly that is from a copy put back after a failed rewrite, so the copy put back stays,
 # also when its swap stopped between the two renames. An old version that cannot be read then
@@ -1616,7 +1619,8 @@ function Get-PvmLeftoverProblem {
 # to it moves aside and what it keeps; and its Actions in the order that a fix takes them, each a
 # Remove of one Path or a Rename of one Path To another. A fix cut off between two actions leaves
 # a step of another kind, whose own actions finish it. A step without actions is one the launcher
-# does not take by itself.
+# does not take by itself. KeepsDisarmed says that the step removes the old version of a descriptor
+# that is pointed away, which Repair-PvmLeftover checks again before it does.
 function Get-PvmLeftoverStep {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1639,11 +1643,19 @@ function Get-PvmLeftoverStep {
     $removeTemp = @{ Do = 'Remove'; Path = $copies.Temp }
     $removeOld = @{ Do = 'Remove'; Path = $copies.Old }
     $whole = "$name stays as it is."
+    $disarmed = if ($old -and -not $temp -and -not $repeats -and [IO.File]::Exists($Path)) { Get-PvmDisarmedRewrite -Path $Path -Old $copies.Old } else { 'No' }
+    if ($disarmed -eq 'OldUnreadable') {
+        return (New-PvmLeftoverStep -Path $Path -Problem "A write of $Path did not finish, and $name.pvm-old beside it cannot be read. Close the program that holds it, then start again.")
+    }
+    if ($disarmed -eq 'FileUnreadable') {
+        return (New-PvmLeftoverStep -Path $Path -Problem "A write of $Path did not finish, and $name cannot be read. Close the program that holds it, then start again.")
+    }
     $kind = if ([IO.File]::Exists($Path)) {
         # The old version goes first, so that a fix cut off after it leaves the new one alone.
         if ($temp -and $old) { @{ Step = "remove $name.pvm-tmp and $name.pvm-old; $name itself is whole"; PutAside = $whole; Actions = @($removeOld, $removeTemp) } }
         elseif ($temp) { @{ Step = "remove $name.pvm-tmp; $name itself is whole"; PutAside = $whole; Actions = @($removeTemp) } }
         elseif ($repeats) { @{ Step = "remove $name.pvm-old, which holds a copy of the file as it is now; $name itself is whole"; PutAside = $whole; Actions = @($removeOld) } }
+        elseif ($disarmed -eq 'Yes') { @{ Step = "remove $name.pvm-old, which names the stick's disk; $name itself is whole and pointed away from the stick"; PutAside = $whole; Actions = @($removeOld) } }
         else {
             @{ Step = "remove $name, then rename $name.pvm-old back to $name, which holds the version before the write"
                 PutAside = "A Yes puts aside $name as it is now, with all that was written to it since that write."
@@ -1669,11 +1681,66 @@ function Get-PvmLeftoverStep {
     } else {
         @{ Step = "remove $name.pvm-tmp, which may be incomplete"; PutAside = "A Yes puts aside $name.pvm-tmp, which may be incomplete; $name stays missing."; Actions = @($removeTemp) }
     }
-    New-PvmLeftoverStep -Path $Path -Problem "A write of $Path did not finish. To set it right, $($kind.Step)." -PutAside $kind.PutAside -Actions $kind.Actions
+    New-PvmLeftoverStep -Path $Path -Problem "A write of $Path did not finish. To set it right, $($kind.Step)." -PutAside $kind.PutAside -Actions $kind.Actions -KeepsDisarmed:($disarmed -eq 'Yes')
+}
+
+# Read the descriptor $Path once and return what that read shows: There, whether the file is there,
+# which a file that cannot be reached is not; Read, whether it could be read as text; Armed, whether
+# it names a raw device; Disarmed, whether it is a descriptor that the launcher understands, names
+# the disarmed device and no raw one; its Bytes; and DisarmedBytes, those with every raw device
+# replaced by the disarmed one (ConvertTo-PvmDisarmedDescriptorText).
+function Read-PvmDescriptorFile {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Path)
+    $result = [pscustomobject]@{ There = $false; Read = $false; Armed = $false; Disarmed = $false; Bytes = [byte[]]@(); DisarmedBytes = [byte[]]@() }
+    try {
+        $result.There = [IO.File]::Exists($Path)
+        if (-not $result.There) { return $result }
+        $result.Bytes = [IO.File]::ReadAllBytes($Path)
+        $text = ConvertFrom-PvmDescriptorData -Bytes $result.Bytes
+        $result.Read = $true
+        $disarmed = ConvertTo-PvmDisarmedDescriptorText -Text $text
+        $result.DisarmedBytes = [Text.Encoding]::GetEncoding(28591).GetBytes($disarmed)
+        $result.Armed = $disarmed -cne $text
+        if (-not $result.Armed) {
+            $targets = @(ConvertFrom-PvmDescriptorText -Text $text | Where-Object { $_.Kind -eq 'Extent' } | ForEach-Object { "$($_.Target)" })
+            $result.Disarmed = @($targets | Where-Object { $_ -and $_ -ceq (Get-PvmDisarmedDevice -Target $_) }).Count -gt 0
+        }
+    } catch {
+        # A file that went between the look and the read is not there.
+        if ((Get-PvmErrorCause -ErrorRecord $_) -eq 'it is missing') { $result.There = $false }
+    }
+    $result
+}
+
+# Return whether the file $Path is exactly its old version $Old pointed away from the stick: 'Yes'
+# when $Old names a raw device and $Path holds its bytes with every such device replaced by the
+# disarmed one, which shows that $Path is there, whole, read back and disarmed; 'OldUnreadable' when
+# $Path is a disarmed descriptor but $Old cannot be read; 'FileUnreadable' when $Old names a raw
+# device but $Path is there and cannot be read; else 'No', also for a link.
+function Get-PvmDisarmedRewrite {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Old
+    )
+    foreach ($file in $Path, $Old) {
+        try { if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { return 'No' } } catch { return 'No' }
+    }
+    $now = Read-PvmDescriptorFile -Path $Path
+    $was = Read-PvmDescriptorFile -Path $Old
+    if (-not $now.There -or -not $was.There) { return 'No' }
+    if ($now.Disarmed -and -not $was.Bytes.Length -and -not $was.Read) { return 'OldUnreadable' }
+    if ($was.Armed -and -not $now.Bytes.Length -and -not $now.Read) { return 'FileUnreadable' }
+    if ($now.Disarmed -and $was.Armed -and (Test-PvmSameContent -Left $now.Bytes -Right $was.DisarmedBytes)) { return 'Yes' }
+    'No'
 }
 
 # Return a step of Get-PvmLeftoverStep: the file $Path, the sentence $Problem, what a Yes puts
-# aside ($PutAside) and the $Actions, hashtables with Do, Path and, for a Rename, To.
+# aside ($PutAside), the $Actions, hashtables with Do, Path and, for a Rename, To, and whether it
+# $KeepsDisarmed the file.
 function New-PvmLeftoverStep {
     [CmdletBinding()]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object; changes nothing.')]
@@ -1682,13 +1749,15 @@ function New-PvmLeftoverStep {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Problem,
         [string]$PutAside = '',
-        [hashtable[]]$Actions = @()
+        [hashtable[]]$Actions = @(),
+        [switch]$KeepsDisarmed
     )
     [pscustomobject]@{
-        Path     = $Path
-        Problem  = $Problem
-        PutAside = $PutAside
-        Actions  = @($Actions | ForEach-Object { [pscustomobject]@{ Do = $_.Do; Path = $_.Path; To = "$($_['To'])" } })
+        Path          = $Path
+        Problem       = $Problem
+        PutAside      = $PutAside
+        Actions       = @($Actions | ForEach-Object { [pscustomobject]@{ Do = $_.Do; Path = $_.Path; To = "$($_['To'])" } })
+        KeepsDisarmed = [bool]$KeepsDisarmed
     }
 }
 
@@ -2506,8 +2575,10 @@ function Save-PvmFileChange {
         throw (Get-PvmWriteStop -ErrorRecord $failure -Path $Change.Path -Values $values -Template 'The launcher could not rewrite {Path}, because {Cause}; {State}. Nothing was started.')
     }
     if ($left) {
-        # The step puts the version before back, so that copy goes back as it was too.
-        if ($previous) { Restore-PvmPreviousCopy -Previous $previous -BackupPath $Change.PreviousBackup -LogPath $LogPath }
+        # The step puts the version before back, so that copy goes back as it was too, unless the
+        # step keeps the new version.
+        $step = Get-PvmLeftoverStep -Path $Change.Path
+        if ($previous -and -not ($step -and $step.KeepsDisarmed)) { Restore-PvmPreviousCopy -Previous $previous -BackupPath $Change.PreviousBackup -LogPath $LogPath }
         $problem = Get-PvmLeftoverProblem -Path $Change.Path
         # Both files are gone when the stick went away meanwhile.
         if (-not $problem) { $problem = "The launcher could not remove $left after it rewrote $($Change.Path). Check both, then start again." }
@@ -3437,7 +3508,9 @@ function Get-PvmRemovedFolder {
 # the run's folder below LauncherData\backups\removed (Get-PvmRemovedFolder), under its path below
 # the stick folder, and a Rename gives a copy the file's name; neither replaces a file. Each action
 # may touch only the file $Step.Path and its two copies, .pvm-tmp and .pvm-old, and a Rename only
-# gives a copy the file's name; else it throws before it moves anything. Each move is logged.
+# gives a copy the file's name; else it throws before it moves anything. Before it removes the old
+# version of a disarmed descriptor, it checks again that the descriptor is whole and pointed away
+# (Get-PvmDisarmedRewrite), and else throws a stop, with nothing moved. Each move is logged.
 function Repair-PvmLeftover {
     [CmdletBinding()]
     param(
@@ -3456,6 +3529,10 @@ function Repair-PvmLeftover {
         }
     }
     $root = $Context.Root.TrimEnd('\', '/')
+    if ($Step.KeepsDisarmed -and (Get-PvmDisarmedRewrite -Path $Step.Path -Old $copies.Old) -ne 'Yes') {
+        $name = [IO.Path]::GetFileName($Step.Path)
+        throw (Get-PvmStopException -Message "The launcher did not remove $name.pvm-old, because it cannot show any more that $name is whole and pointed away from the stick. Nothing was started.")
+    }
     foreach ($action in $Step.Actions) {
         if ($action.Do -eq 'Rename') {
             Move-PvmLeftoverFile -Path $action.Path -Destination $action.To
@@ -4107,7 +4184,7 @@ function Invoke-PvmVMware {
             if (-not $exists) { New-PvmVMwareDescriptor -Path $disk -Layout $layout -LogPath $log -AdapterType $Context.VmFiles.VMwareAdapter -WhatIf:$Context.DryRun }
             elseif ($null -ne $change) { Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun }
         } catch {
-            if (Test-PvmDescriptorArmed -Path $disk) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $_) }
+            if (($exists -and (Test-PvmPulledOut -Path $disk)) -or (Test-PvmDescriptorArmed -Path $disk)) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $_) }
             throw
         }
     }
@@ -4293,10 +4370,12 @@ function Invoke-PvmVirtualBox {
             Get-PvmDriveLetterChange -Path $registry -BackupPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup') -PreviousPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') @letters
             if ($disk) { Get-PvmDescriptorChange -Path $disk -Layout $layout -BackupPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.orig') -PreviousPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.previous.orig') -LogPath $log }
         ) | Where-Object { $null -ne $_ })
-    try { foreach ($change in $changes) { Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun } }
+    $writing = ''
+    try { foreach ($change in $changes) { $writing = $change.Path; Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun } }
     catch {
-        # A write that stopped after the swap of the disk file leaves it pointed at the stick.
-        if ($disk -and (Test-PvmDescriptorArmed -Path $disk)) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $_) }
+        # A write that stopped after the swap of the disk file leaves it pointed at the stick, also
+        # on a stick that was pulled out meanwhile.
+        if ($disk -and (($writing -eq $disk -and (Test-PvmPulledOut -Path $disk)) -or (Test-PvmDescriptorArmed -Path $disk))) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $_) }
         throw
     }
     Enter-PvmStep -Context $Context -Name 'start'
@@ -4419,10 +4498,10 @@ function Get-PvmDisarmChange {
 
 # Point the disk file $Disk away from the stick (Get-PvmDisarmChange) through the safe write, with
 # its copies $Copies (Root, Backups, Path for Get-PvmBackupPath), as $Context describes. Returns
-# $true when the file is there and names no raw device now. A missing file proves nothing: a stick
-# that was pulled out still holds the file as it was. With -Quiet a failure only goes to the log,
-# as a note, and returns $false; otherwise it throws a stop that says the VM has ended and the file
-# still points at the stick, or that it is missing and may.
+# $true when the file is there, names no raw device now and no write of it is left unfinished. A
+# missing file proves nothing: a stick that was pulled out still holds the file as it was. With
+# -Quiet a failure only goes to the log, as a note, and returns $false; otherwise it throws a stop
+# that says the VM has ended and what one read of the file shows (Read-PvmDescriptorFile).
 function Invoke-PvmDisarm {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -4440,6 +4519,10 @@ function Invoke-PvmDisarm {
         if ($null -ne $change) {
             Save-PvmFileChange -Change $change -LogPath $log
             Write-PvmLog -Path $log -Message "$([IO.Path]::GetFileName($Disk)): pointed away from the stick"
+        } else {
+            # A disarm whose old version could not be removed is disarmed, but not finished.
+            $leftover = Get-PvmLeftoverProblem -Path $Disk
+            if ($leftover) { throw (Get-PvmStopException -Message $leftover) }
         }
         $true
     } catch {
@@ -4461,7 +4544,15 @@ function Invoke-PvmDisarm {
             throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template (
                         '{VM} has ended, and the launcher pointed {Name} away from the stick, but the system did not say that this is on the disk. The next start names the step to take, if there is one.')))
         }
-        $missing = $cause -ceq 'it is missing' -or -not [IO.File]::Exists($Disk)
+        $shown = Read-PvmDescriptorFile -Path $Disk
+        $missing = $cause -ceq 'it is missing' -or -not $shown.There
+        if (-not $missing -and $shown.Disarmed) {
+            if ($Quiet) {
+                Write-PvmLog -Path $log -Message "Note: $name is pointed away from the stick, but a write of it did not finish: $cause"
+                return $false
+            }
+            throw (Get-PvmStopException -Message "$(Format-PvmMessage -Names $Context.Names -Template '{VM} has ended, and') $(Get-PvmDisarmedText -Disk $Disk)`n`n$cause")
+        }
         # A missing file's message says what to do, so another cause of it goes to the log.
         if ($Quiet -or ($missing -and $cause -cne 'it is missing')) { Write-PvmLog -Path $log -Message "Note: $name could not be pointed away from the stick: $cause" }
         if ($Quiet) { return $false }
@@ -4469,9 +4560,32 @@ function Invoke-PvmDisarm {
             $message = Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template '{VM} has ended, but {Name} is missing, so the launcher could not point it away from the stick.'
             throw (Get-PvmStopException -Message "$message $(Get-PvmMissingDiskText -Context $Context -Disk $Disk)")
         }
+        if (-not $shown.Armed) {
+            throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name; Cause = $cause } -Template (
+                        "{VM} has ended, but the launcher could not point {Name} away from the stick, so it may still name the stick's disk. Start {vm} only through the launcher.`n`n{Cause}")))
+        }
         throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name; Cause = $cause } -Template (
                     "{VM} has ended, but the launcher could not point {Name} away from the stick, so it still names the stick's disk. The next start sets it right.`n`n{Cause}")))
     }
+}
+
+# Return whether the file $Path is missing without a step that would put it back, as when the stick
+# was pulled out. A swap that was cut off leaves the file under another name, with such a step.
+function Test-PvmPulledOut {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Path)
+    -not [IO.File]::Exists($Path) -and -not [IO.File]::Exists((Get-PvmWriteCopyPath -Path $Path).Old)
+}
+
+# Return the words for a disarmed disk file $Disk whose write did not finish.
+function Get-PvmDisarmedText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Disk)
+    $name = [IO.Path]::GetFileName($Disk)
+    if ([IO.File]::Exists((Get-PvmWriteCopyPath -Path $Disk).Old)) { return "$name is pointed away from the stick, but its old version is still beside it." }
+    "$name is pointed away from the stick."
 }
 
 # Return whether the descriptor $Path names a raw device, that is points at a disk (armed): it
@@ -4503,8 +4617,10 @@ function Get-PvmMissingDiskText {
     Format-PvmMessage -Names $Context.Names -Template 'If the stick was pulled out, the file on it may still name the stick''s disk. Start {vm} only through the launcher, whose next start sets that right.'
 }
 
-# Return the sentences, for a stop's message, that the disk file $Disk names the stick's disk now,
-# or that it is missing and may, and what to do until the next start, as $Context names the VM.
+# Return the sentences, for a stop's message, of what one read of the disk file $Disk shows
+# (Read-PvmDescriptorFile): that it names the stick's disk now, is missing and may, is pointed away,
+# with the step of a write that did not finish, or may name it; and what to do until the next
+# start, as $Context names the VM.
 function Get-PvmStillArmedText {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4513,7 +4629,10 @@ function Get-PvmStillArmedText {
         [Parameter(Mandatory)][string]$Disk
     )
     $name = [IO.Path]::GetFileName($Disk)
-    if (-not [IO.File]::Exists($Disk)) { return "$name is missing now. $(Get-PvmMissingDiskText -Context $Context -Disk $Disk)" }
+    $shown = Read-PvmDescriptorFile -Path $Disk
+    if (-not $shown.There) { return "$name is missing now. $(Get-PvmMissingDiskText -Context $Context -Disk $Disk)" }
+    if ($shown.Disarmed) { return "$(Get-PvmDisarmedText -Disk $Disk) $(Get-PvmLeftoverProblem -Path $Disk)".Trim() }
+    if (-not $shown.Armed) { return (Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template "{Name} may name the stick's disk now. Start {vm} only through the launcher.") }
     Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template "{Name} names the stick's disk now. Start {vm} only through the launcher, whose next start sets that right."
 }
 
@@ -4607,8 +4726,8 @@ function Test-PvmVmRunningOrAssume {
 # checking every $PollSeconds, and point its disk file $Disk away from the stick (Invoke-PvmDisarm,
 # with $Copies) as soon as it has ended. VirtualBox's background service may still hold the VM's
 # files, so for VirtualBox the launcher then waits up to 60 s for it to end and reads the disk
-# file once more: should it point at the stick again, it is pointed away once more, and the log
-# says so. Should the first try to point it away fail there, it tries once more after that wait.
+# file once more: should it point at the stick again, the log says so and it is pointed away once
+# more, which the log says when it is done. Should the first try to point it away fail there, it tries once more after that wait.
 # A check whether the VM runs that fails counts as not yet started, or as still running; once the
 # checks have failed for $FailedChecks * $PollSeconds while it runs, the launcher stops watching
 # and says so. A VM that does not start stops the launcher, after the disarm; every stop that
@@ -4652,8 +4771,11 @@ function Watch-PvmVm {
         # A check that keeps failing would keep the launcher, and its lock, waiting for good; the
         # first failure of the row and $FailedChecks sleeps make $FailedChecks * $PollSeconds.
         if ($row.Failures -gt $FailedChecks) {
-            throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Seconds = $FailedChecks * $PollSeconds; Name = [IO.Path]::GetFileName($Disk); Cause = $row.Cause } -Template (
-                        "For {Seconds} s the launcher could not check whether {vm} still runs, so it stopped watching it. {Name} names the stick's disk until the next start through the launcher sets it right.`n`n{Cause}")))
+            # Only an armed file has the words of its own here, since the VM may still run.
+            $state = if ((Read-PvmDescriptorFile -Path $Disk).Armed) { "$([IO.Path]::GetFileName($Disk)) names the stick's disk until the next start through the launcher sets it right." }
+            else { Get-PvmStillArmedText -Context $Context -Disk $Disk }
+            throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Seconds = $FailedChecks * $PollSeconds; State = $state; Cause = $row.Cause } -Template (
+                        "For {Seconds} s the launcher could not check whether {vm} still runs, so it stopped watching it. {State}`n`n{Cause}")))
         }
         Invoke-PvmSleep -Seconds $PollSeconds
     }
@@ -4678,7 +4800,7 @@ function Watch-PvmVm {
         return
     }
     if ((ConvertTo-PvmDisarmedDescriptorText -Text $text) -cne $text) {
-        Write-PvmLog -Path $log -Message "${name}: pointed at the stick again after the VM ended, so the launcher pointed it away once more"
+        Write-PvmLog -Path $log -Message "${name}: pointed at the stick again after the VM ended"
         $null = Invoke-PvmDisarm -Context $Context -Disk $Disk -Copies $Copies
     }
 }

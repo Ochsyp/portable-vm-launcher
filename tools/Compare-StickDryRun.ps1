@@ -295,6 +295,7 @@ function Get-CompareKind {
         '^[^:]+: pointed away from the stick$' { return 'descriptor pointed away from the stick' }
         '^[^:]+: pointed at the stick again after the VM ended' { return 'descriptor armed again after the VM ended' }
         '^Note: .+ could not be pointed away from the stick: ' { return 'note: a disk file could not be pointed away from the stick' }
+        '^Note: .+ is pointed away from the stick, but a write of it did not finish: ' { return 'note: a disk file is pointed away, but its write did not finish' }
         '^Note: .+ is pointed away from the stick, but the system did not say ' { return 'note: a disk file is pointed away, but not confirmed on the disk' }
         '^Note: the launcher could not check whether the VM runs' { return 'note: a check whether the VM runs failed' }
         '^Note: .+ could not be read once more after ' { return 'note: a disk file could not be read once more' }
