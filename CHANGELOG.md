@@ -237,6 +237,21 @@ All notable changes to this project are listed here. The format follows
   folder onto the disk there. On Linux the log names neither the stick's mount path, which holds
   the user's name, nor its device. Windows starts, messages and logs stay as they are. CI tests
   it on Linux with real programs on test disks made from image files.
+- Finding and trusting VirtualBox on Linux, the second part of request r1's Linux step. The launcher
+  still starts nothing on Linux: it stops there before it uses any of this, and nothing changes on
+  Windows. VirtualBox is taken from `/usr/lib/virtualbox` or `/opt/VirtualBox`, never from the
+  search path, and only when everything in it, everything in a folder that a link in it leads to,
+  and every folder on the way belongs to root and cannot be written by others, which takes the place
+  of Windows' check of the signature. VMware is not used there. A background service counts as the
+  user's own by its user, since it has a session of its own there, and a process that has ended does
+  not count; `VBoxSDL` can run a VM too, and one started by its name may be the launcher's. The VM's
+  size comes from `/proc`. Linux-only stops, each before any file is written: other users' processes
+  are hidden; a PC that would keep less than 2 GB, or whose size, or the VM's memory, cannot be
+  read, or that a setting `VBoxInternal/RamSize` changes; a program of VirtualBox that is missing;
+  VirtualBox's kernel driver that is not loaded. A start that VirtualBox refuses because another
+  program uses the processor's VM feature says so. On Linux the log holds no device, no place of
+  other users' files, no folder of VirtualBox's that has the user's name and no such name in a path.
+  Tests tagged `LinuxOnly` read the running Linux itself, in CI's `system` stage.
 
 ### Changed
 
