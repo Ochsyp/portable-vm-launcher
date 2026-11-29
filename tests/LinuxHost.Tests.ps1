@@ -644,7 +644,7 @@ Describe 'Writes on Linux' {
             $copies = @{ Root = $script:folder; Backups = (Join-Path $script:folder 'backups'); Path = $script:file }
             $run = { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies -Quiet:$Quiet }
             if ($Quiet) { & $run | Should -BeFalse }
-            elseif ($Case -eq 'another program changed it') { Get-TestStop $run | Should -BeLike 'The VM has ended, but the launcher could not point a.vmdk away from the stick, so it still names*' }
+            elseif ($Case -eq 'another program changed it') { Get-TestStop $run | Should -BeLike 'The VM has ended, but the launcher could not point a.vmdk away from the stick, so it may still name the stick''s disk.*' }
             else { Get-TestStop $run | Should -BeLike 'The VM has ended, but a.vmdk is missing, so the launcher could not point it away from the stick.*' }
             if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) | Should -Not -Match 'is pointed away' }
         }
@@ -674,8 +674,12 @@ Describe 'Writes on Linux' {
             $script:failing = 6
             $copies = @{ Root = $script:folder; Backups = (Join-Path $script:folder 'backups'); Path = $script:file }
             $run = { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies -Quiet:$Quiet }
-            if ($Quiet) { & $run | Should -BeTrue }
-            else {
+            # The old version is still beside it, so a quiet try is not done and is made again.
+            if ($Quiet) {
+                & $run | Should -BeFalse
+                $script:failing = 0
+                Get-TestStop { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies } | Should -BeLike 'The VM has ended, and a.vmdk is pointed away from the stick, but its old version is still beside it.*remove a.vmdk.pvm-old, *'
+            } else {
                 Get-TestStop $run | Should -BeExactly 'The VM has ended, and the launcher pointed a.vmdk away from the stick, but the system did not say that this is on the disk. The next start names the step to take, if there is one.'
             }
             [IO.File]::ReadAllText($script:file) | Should -Match 'PortableVM-disarmed'

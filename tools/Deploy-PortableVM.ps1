@@ -576,7 +576,7 @@ function Set-DeployDisarmedCopy {
     if (-not $PSCmdlet.ShouldProcess($Path, 'Disarm the descriptor copy')) { return $false }
     $left = Write-PvmFile -Path $Path -Bytes $latin1.GetBytes($disarmed) -Expected $bytes
     if ($left) {
-        # The same step as at the next run; running the command again then disarms the copy again.
+        # The same step as at the next run. A copy that it puts back is disarmed again by the next run.
         throw (Get-PvmWriteException -Code 'Leftover' -Message 'A copy was disarmed, but its armed version could not be removed from beside it.' -Detail (Get-PvmLeftoverProblem -Path $Path))
     }
     $true

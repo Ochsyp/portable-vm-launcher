@@ -288,6 +288,39 @@ All notable changes to this project are listed here. The format follows
     try is pointed away there, and "pointed at the stick again after the VM ended" is no longer
     logged for it. For a file that is still missing then, the stop takes the place of the note that
     it could not be read once more.
+- The messages about a disk file say what one read of it shows (d256 and three other points). They
+  change only where the file is not simply pointed at the stick:
+  - A file that is pointed away but whose old version could not be removed: "The VM has ended, and
+    stick.vmdk is pointed away from the stick, but its old version is still beside it.", or the same
+    words after a failed start or a VM that did not start, then the step. It said before that the
+    file still names, or names, the stick's disk; in VirtualBox the run ended after the second try
+    with exit code 0, and ends with 1 now. The log's note says that the file is pointed away, but a
+    write of it did not finish.
+  - The step for such a file, in the message, at the next start, in its question and in the
+    read-only check's count, is "remove stick.vmdk.pvm-old, which names the stick's disk; stick.vmdk
+    itself is whole and pointed away from the stick" (d256, "Remove the old version"). It put the
+    old version back before. It is named only when the file holds the old version's bytes with every
+    disk device replaced by the disarmed one, and the fix checks that again and else refuses with
+    nothing moved. When one of the two, or both, cannot be read, the step asks to close the program
+    that holds it. The fix moves the old version to LauncherData\backups\removed, as every fix does.
+    A disarm of a legacy copy by the deploy tool names the same step when the launcher understands
+    that copy. The copy of the version before the disarm is no longer put back in this case.
+  - A disarmed file that is not exactly its old version pointed away keeps the step that puts the
+    old version back; the message warns that the file this step puts back may name the stick's disk.
+  - A file that cannot be read, or that another program changed: "so it may still name the stick's
+    disk. Start the VM only through the launcher." in the place of "so it still names the stick's
+    disk. The next start sets it right.", and "may name" after a failed start.
+  - A file in which a disarm finds nothing to change although it is no descriptor that is pointed
+    away, such as an empty one: the same words, with exit code 1. It counted as pointed away before,
+    and VirtualBox's second read of the file said nothing of it.
+  - A stick that was pulled out while its file was pointed at it, or created: the stop is followed
+    by "stick.vmdk is missing now." and the words for a stick that was pulled out.
+  - A disarm also replaces a disk device after a byte order mark or with a CR in its name, as the
+    launcher reads such a line. On Linux, a disarm whose old version is still there is not done.
+  - The stop of a watch whose checks failed for 60 s says of a missing, unknown or disarmed file
+    what it is, in the place of "names the stick's disk until the next start".
+  - The log's line "pointed at the stick again after the VM ended" no longer says that the launcher
+    pointed it away once more; that line follows when it did.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records
