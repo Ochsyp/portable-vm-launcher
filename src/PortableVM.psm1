@@ -167,13 +167,22 @@ function Hide-PvmLogPlace {
     $places = Get-Variable -Name PvmLogPlace -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     foreach ($place in @($places | Where-Object { $_ } | Sort-Object -Property { $_.Text.Length } -Descending)) { $Message = $Message.Replace($place.Text, $place.Name) }
     if (-not (Test-PvmLinuxHost)) { return $Message }
-    $Message = $Message -creplace '/dev/(?!PortableVM-disarmed(?![\w-]|\.\w))[^\s"''<>|()]*[^\s"''<>|().,;:]', '<device>'
+    $Message = $Message -creplace '/dev/(?!PortableVM-disarmed(?![\w/-]|\.\w))[^\s"''<>|()]*[^\s"''<>|().,;:]', '<device>'
     # VirtualBox's own folder for its programs has the user's name.
     $Message = $Message -creplace '/tmp/\.vbox-[^/\s"'']+-ipc', '<ipc>'
     $Message = $Message -creplace '(?:(?:/run)?/media|/mnt)/[^\s"'',;)]+', '<mounts>' -creplace '/home/[^\s"'',;)]+', '<home>'
-    $user = [Environment]::UserName
-    if ("$user".Length -lt 3) { return $Message }
-    $Message -creplace "(?<![\w.-])$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
+    # The user's name only as a part of a path or after a sign, since it can be a word of the launcher's.
+    $user = "$(Get-PvmUserName)"
+    if ($user.Length -lt 3 -or @('dev', 'home', 'media', 'mnt', 'run', 'tmp', 'usr', 'root') -contains $user) { return $Message }
+    $Message -creplace "(?<=[/~'""=:@])$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
+}
+
+# Return the name of the user who runs the launcher. Tests mock this.
+function Get-PvmUserName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    [Environment]::UserName
 }
 
 # Append the message $Message to the log file $Path as Format-PvmLogText gives it, with the time
@@ -3896,13 +3905,16 @@ function ConvertFrom-PvmProcSize {
 # Return the message of the stop, as $Context names the VM, for a Linux PC that would keep less than
 # 2 GB of its memory with the VM running, which gets what the .vbox bytes $Vbox say, or that cannot
 # be told; else nothing. The .vbox comes from another PC, so its size counts as the start leaves it,
-# whatever sized it, and the largest one when it holds several. On Windows it stops nothing.
+# whatever sized it, and the largest one when it holds several. A setting of VirtualBox's own in it,
+# or in the bytes $Registry of VirtualBox.xml, when there is one, can give the VM another size. On
+# Windows it stops nothing.
 function Get-PvmSmallPcStop {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Context,
-        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Vbox
+        [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Vbox,
+        [AllowNull()][AllowEmptyCollection()][byte[]]$Registry
     )
     if (-not (Test-PvmLinuxHost)) { return }
     $pc = $null
@@ -3911,16 +3923,19 @@ function Get-PvmSmallPcStop {
         return (Format-PvmMessage -Names $Context.Names -Template 'The launcher cannot read this PC''s processors and memory, so it cannot tell whether {vm} fits this PC. Nothing was started.')
     }
     [int64]$memory = 0
+    $another = $false
     try {
         $settings = New-Object System.Xml.XmlReaderSettings
         $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-        $reader = [System.Xml.XmlReader]::Create([IO.MemoryStream]::new($Vbox), $settings)
-        try {
-            $document = New-Object System.Xml.XmlDocument
-            $document.Load($reader)
-        } finally { $reader.Dispose() }
-        # A setting of VirtualBox's own can give the VM another size.
-        if ($document.SelectNodes("//*[local-name()='ExtraDataItem' and contains(@name, 'VBoxInternal') and contains(@name, '/RamSize')]").Count) { throw 'another size' }
+        foreach ($bytes in @(, $Registry) + @(, $Vbox)) {
+            if ($null -eq $bytes) { continue }
+            $reader = [System.Xml.XmlReader]::Create([IO.MemoryStream]::new([byte[]]$bytes), $settings)
+            try {
+                $document = New-Object System.Xml.XmlDocument
+                $document.Load($reader)
+            } finally { $reader.Dispose() }
+            foreach ($item in $document.SelectNodes("//*[local-name()='ExtraDataItem']")) { if ($item.GetAttribute('name') -match '\AVBoxInternal/+RamSize/*\z') { $another = $true } }
+        }
         $sizes = @(foreach ($node in $document.SelectNodes("//*[local-name()='Memory']")) {
                 [int64]$size = 0
                 if (-not [int64]::TryParse($node.GetAttribute('RAMSize'), [Globalization.NumberStyles]::None, [Globalization.CultureInfo]::InvariantCulture, [ref]$size) -or $size -lt 1) { throw 'no size' }
@@ -3928,6 +3943,9 @@ function Get-PvmSmallPcStop {
             })
         if ($sizes.Count) { $memory = ($sizes | Measure-Object -Maximum).Maximum }
     } catch { $memory = 0 }
+    if ($another) {
+        return (Format-PvmMessage -Names $Context.Names -Template 'The setting VBoxInternal/RamSize in VirtualBox''s files gives {vm} another size than the .vbox says, so the launcher cannot tell whether it fits this PC. Remove that setting, then start {vm} again. Nothing was started.')
+    }
     if ($memory -lt 1) {
         return (Format-PvmMessage -Names $Context.Names -Template 'The launcher cannot read from the .vbox how much memory {vm} gets, so it cannot tell whether it fits this PC. Nothing was started.')
     }
@@ -4331,6 +4349,10 @@ function Test-PvmTrustedProgram {
                 if (-not $last) { continue }
                 $null = $there.Add($entry.Path)
                 if ((Invoke-PvmGetLink -Path $last).Folder) { $open.Enqueue($last) }
+                # A program that is a link loads its libraries from the folder it is really in.
+                elseif (@('VBoxManage', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless' | Where-Object { [string]::Equals($entry.Path, "$folder/$_", [StringComparison]::Ordinal) }).Count) {
+                    $open.Enqueue($last.Substring(0, $last.LastIndexOf([char]'/')))
+                }
             }
         }
         foreach ($name in 'VBoxManage', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless') {
@@ -4550,7 +4572,10 @@ function Get-PvmDecisionMessage {
         }
         'Unsigned' {
             if ((Test-PvmLinuxHost) -and $Snapshot.VirtualBoxWhy -cmatch '\A(\w+) is missing\z') {
-                return Format-PvmMessage -Names $names -Template 'VirtualBox on this PC has no {Program}, which a start needs. On a Debian-based Linux VirtualBox''s window is a package of its own, virtualbox-qt. Install it, then start {vm} again. Nothing was started.' -Values @{ Program = $Matches[1] }
+                $program = $Matches[1]
+                $how = if ($program -ceq 'VirtualBoxVM') { 'On a Debian-based Linux VirtualBox''s window can be a package of its own, virtualbox-qt. Install it, then start {vm} again.' }
+                else { 'Reinstall VirtualBox with this PC''s package manager, then start {vm} again.' }
+                return Format-PvmMessage -Names $names -Template "VirtualBox on this PC has no {Program}, which a start needs. $how Nothing was started." -Values @{ Program = $program }
             }
             if (Test-PvmLinuxHost) {
                 return Format-PvmMessage -Names $names -Template 'VirtualBox''s programs could have been changed by someone other than this PC''s administrator: {Why}. The launcher starts nothing with them. Reinstall VirtualBox with this PC''s package manager, then start {vm} again.' -Values @{ Why = $Snapshot.VirtualBoxWhy }
@@ -4764,10 +4789,6 @@ function Invoke-PvmVirtualBox {
     Invoke-PvmSetEnvironment -Name 'VBOX_USER_HOME' -Value (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome'])
     $names = $Context.Names
     foreach ($kind in $Decision.Stops) { Invoke-PvmStopUnlessDryRun -Context $Context -Message (Get-PvmDecisionMessage -Kind $kind -Context $Context -Snapshot $Snapshot -Use 'VirtualBox') }
-    if ((Test-PvmLinuxHost) -and -not (Test-PvmProcessVisible)) {
-        Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $names -Template (
-                'The launcher cannot see every process of this PC, since it hides those of other users, so it cannot tell whether {vm} runs already. Nothing was started.'))
-    }
     if ((Test-PvmLinuxHost) -and -not (Test-PvmVirtualBoxDriver)) {
         Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $names -Template (
                 'VirtualBox''s kernel driver is not loaded on this PC, as can happen after a system update. Restart the PC; if that does not help, ' +
@@ -4834,13 +4855,17 @@ function Invoke-PvmVirtualBox {
     $vboxCopies = @{ BackupPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.launcher-backup'); PreviousPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.previous.launcher-backup') }
     $vboxChange = Get-PvmDriveLetterChange -Path $vbox @vboxCopies @letters
     $vboxChange = Add-PvmVirtualBoxSizeChange -Context $Context -Vbox $vbox -Change $vboxChange @vboxCopies
+    $registryChange = Get-PvmDriveLetterChange -Path $registry -BackupPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup') -PreviousPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') @letters
     if (Test-PvmLinuxHost) {
-        $small = Get-PvmSmallPcStop -Context $Context -Vbox $(if ($null -ne $vboxChange) { $vboxChange.New } else { [IO.File]::ReadAllBytes($vbox) })
+        # Both files as the start would leave them.
+        [byte[]]$vboxBytes = if ($null -ne $vboxChange) { $vboxChange.New } else { [IO.File]::ReadAllBytes($vbox) }
+        [byte[]]$registryBytes = if ($null -ne $registryChange) { $registryChange.New } elseif ([IO.File]::Exists($registry)) { [IO.File]::ReadAllBytes($registry) } else { $null }
+        $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes
         if ($small) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
     }
     $changes = @(@(
             $vboxChange
-            Get-PvmDriveLetterChange -Path $registry -BackupPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup') -PreviousPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') @letters
+            $registryChange
             if ($disk) { Get-PvmDescriptorChange -Path $disk -Layout $layout -BackupPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.orig') -PreviousPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.previous.orig') -LogPath $log }
         ) | Where-Object { $null -ne $_ })
     $writing = ''
@@ -5356,6 +5381,12 @@ function Invoke-PvmLaunch {
     $deviceGuard = Invoke-PvmGetDeviceGuard
     if ($deviceGuard -and ($deviceGuard.SecurityServicesRunning -contains 2)) {
         Write-PvmLog -Path $log -Message 'Note: Memory Integrity is on, so the VM runs on top of Hyper-V (slower than native).'
+    }
+
+    # Before a write that did not finish is set right, which must not happen under a running VM.
+    if ((Test-PvmLinuxHost) -and -not (Test-PvmProcessVisible)) {
+        Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $Context.Names -Template (
+                'The launcher cannot see every process of this PC, since it hides those of other users, so it cannot tell whether {vm} runs already. Nothing was started.'))
     }
 
     # 2. Read the PC and the VM once, and decide.

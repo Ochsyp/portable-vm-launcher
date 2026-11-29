@@ -459,6 +459,22 @@ Describe 'The launch on Linux' {
         Should -Invoke -CommandName Invoke-PvmGetDeviceGuard -ModuleName PortableVM -Times 0 -Exactly
     }
 
+    It 'stops when other users'' processes are hidden, before any file of the VM is looked at or set right' {
+        Mock -ModuleName PortableVM Invoke-PvmGetDeviceGuard {}
+        Mock -ModuleName PortableVM Test-PvmProcessVisible { $script:visible }
+        Mock -ModuleName PortableVM New-PvmVmFileRecord { throw 'the files are next' }
+        foreach ($name in 'DryRun', 'WouldStop') { $script:context | Add-Member -NotePropertyName $name -NotePropertyValue '' }
+        $script:context.DryRun = $false
+        $script:context.Settings['VMwareVmx'] = 'a.vmx'
+        $script:context.Settings['VirtualBoxVbox'] = 'a.vbox'
+        $script:visible = $false
+        Get-TestStop { Invoke-PvmLaunch -Context $script:context } |
+            Should -BeExactly 'The launcher cannot see every process of this PC, since it hides those of other users, so it cannot tell whether the VM runs already. Nothing was started.'
+        Should -Invoke -CommandName New-PvmVmFileRecord -ModuleName PortableVM -Times 0 -Exactly
+        $script:visible = $true
+        { Invoke-PvmLaunch -Context $script:context } | Should -Throw 'the files are next'
+    }
+
     It 'stops another stick before its line is logged' {
         $script:blockJson = Get-TestBlockJson -Disk @{ ptuuid = '5ca1ab1f' }
         Get-TestStop { Invoke-PvmLaunch -Context $script:context } | Should -BeLike 'This is not the expected USB stick*'
@@ -529,6 +545,7 @@ Describe 'The log on Linux' {
     }
 
     It 'is written as before while no place is hidden, as on Windows' {
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
         Write-PvmLog -Path $script:log -Message 'X:\stick\a \\.\PhysicalDrive3 /dev/sdq'
         [IO.File]::ReadAllText($script:log) | Should -Match ([regex]::Escape('X:\stick\a \\.\PhysicalDrive3 /dev/sdq'))
     }
