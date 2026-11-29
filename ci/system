@@ -31,8 +31,9 @@ loops=()
 clean_up() {
     local i left=0
     for (( i = ${#mounts[@]} - 1; i >= 0; i-- )); do
-        # A folder is remembered before it is mounted, so it may be no mount yet.
-        if mountpoint --quiet "${mounts[i]}"; then sudo -n umount "${mounts[i]}" || left=1; fi
+        # A folder is remembered before it is mounted, so it may be no mount yet. The kernel's list
+        # also has a mount that no longer answers.
+        if grep --quiet --fixed-strings " ${mounts[i]} " /proc/self/mounts; then sudo -n umount "${mounts[i]}" || left=1; fi
     done
     for (( i = ${#loops[@]} - 1; i >= 0; i-- )); do sudo -n losetup --detach "${loops[i]}" || left=1; done
     if (( left )); then
@@ -96,7 +97,7 @@ mount_at() {
 
 list=
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    for tool in sfdisk mkfs.ext4 mkfs.ntfs mountpoint; do
+    for tool in sfdisk mkfs.ext4 mkfs.ntfs; do
         command -v "$tool" > /dev/null || { echo "ci/system: $tool is missing, so no test disk can be made" >&2; exit 1; }
     done
     list=$work/sticks.txt

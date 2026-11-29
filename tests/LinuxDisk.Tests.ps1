@@ -26,11 +26,9 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         # The layout ci/system gives the disks.
         $script:settings = @{ StickMbrSignature = '5CA1AB1E'; StickSectors = 131072; DataPartitionStart = 34816; VmSectors = 126976 }
         # lsblk calls the test disk a loop, and the launcher takes only a disk; nothing else changes.
-        # The programs run through the launcher's own adapters.
-        Mock -ModuleName PortableVM Get-PvmLinuxAnswer {
-            $answer = Invoke-PvmNative -FilePath (Invoke-PvmFindProgram -Name $Program) -ArgumentList $ArgumentList -OutputOnly
-            if ($answer.ExitCode -ne 0) { throw "$Program ended with $($answer.ExitCode)." }
-            ConvertFrom-Json -InputObject ($answer.Output -replace '"type":\s*"loop"', '"type":"disk"')
+        # All of the launcher's own code runs: its adapters and how it reads the answers.
+        Mock -ModuleName PortableVM ConvertFrom-Json {
+            Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject ("$InputObject" -replace '"type":\s*"loop"', '"type":"disk"')
         }
 
         # Return the location and the device of the stick mounted at $Mount.
@@ -119,6 +117,8 @@ Describe 'The tests of a test disk' {
         $text | Should -Match ([regex]::Escape('if [[ ${GITHUB_ACTIONS:-} == true ]]; then'))
         $text | Should -Match 'shopt -s inherit_errexit'
         $text | Should -Match 'rm -rf --one-file-system'
+        # A mount is looked up in the kernel's list, which also has one that no longer answers.
+        $text | Should -Match ([regex]::Escape('/proc/self/mounts'))
         foreach ($folder in 'src', 'tools') {
             Get-ChildItem -LiteralPath ([IO.Path]::Combine($root, $folder)) -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '\bsudo\b' } | Should -BeNullOrEmpty
         }

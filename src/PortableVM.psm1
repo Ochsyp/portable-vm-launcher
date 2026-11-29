@@ -1047,7 +1047,7 @@ function Get-PvmLinuxStickDevice {
             }
         })
     # The source is only a name; the kernel's number says which device is mounted.
-    if ($found.Count -ne 1 -or "$(Get-PvmNodeField -Node $found[0].Partition -Name 'maj:min' -Program 'lsblk')" -cne $Location.Device) {
+    if ($found.Count -ne 1 -or -not $Location.Device -or "$(Get-PvmNodeField -Node $found[0].Partition -Name 'maj:min' -Program 'lsblk')" -cne $Location.Device) {
         throw (Get-PvmStopException -Message 'The launcher runs from a folder that is not on a partition of a disk, so it cannot tell which disk is the USB stick. Nothing was started.')
     }
     $node = $found[0].Disk
@@ -1091,8 +1091,11 @@ function Get-PvmLinuxVmPartitionUse {
     $uses = @(
         foreach ($mount in @(Get-PvmNodeMount -Node $stick[0])) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
         foreach ($child in @(Get-PvmNodeChild -Node $stick[0])) {
-            # What is opened straight from the whole disk is no partition and has no start.
-            if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -cne 'part') { 'opened by LVM, RAID or encryption'; continue }
+            # What is opened straight from the whole disk is no partition, or has no start.
+            if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -cne 'part' -or $null -eq (Get-PvmNodeField -Node $child -Name 'start' -Program 'lsblk')) {
+                'opened by LVM, RAID or encryption'
+                continue
+            }
             if ((Get-PvmNodeNumber -Node $child -Name 'start') -ge $DataPartitionStart) { continue }
             foreach ($mount in @(Get-PvmNodeMount -Node $child)) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
             if (@(Get-PvmNodeChild -Node $child).Count) { 'opened by LVM, RAID or encryption' }
@@ -1809,9 +1812,12 @@ function Write-PvmFile {
     if (-not $replace) {
         try { Sync-PvmFolder -Folder $folder -Code 'SyncAfter' }
         catch {
-            # It was not there before, so without it nothing was created.
-            Remove-PvmWriteCopy -Path $Path
-            throw
+            # It was not there before. Only this call's own file goes, and a file that cannot go
+            # does not hide the refusal.
+            $failure = $_
+            try { if (Test-PvmSameContent -Left ([IO.File]::ReadAllBytes($Path)) -Right $Bytes) { Remove-PvmWriteCopy -Path $Path } }
+            catch { Write-Verbose 'The new file could not be taken away again.' }
+            throw $failure
         }
         return ''
     }
@@ -2385,7 +2391,7 @@ function Test-PvmWriteError {
 # Return the stop for the failed safe write in $ErrorRecord: the Format-PvmMessage template
 # $Template, with {Cause} filled in by Get-PvmWriteCause for the file $Path and its other tokens
 # by $Values, in one pass, so that a brace in a path is never read as a token. The system's
-# message stays for the log.
+# message stays for the log, and the refusal's code in Data['PvmWriteCode'].
 function Get-PvmWriteStop {
     [CmdletBinding()]
     [OutputType([System.Exception])]
@@ -2400,6 +2406,7 @@ function Get-PvmWriteStop {
     $exception = Get-PvmStopException -Message (Format-PvmMessage -Template $Template -Names @{ VM = $null; Guest = $null } -Values $filled)
     $detail = $ErrorRecord.Exception.Data['PvmDetail']
     $exception.Data['PvmDetail'] = if ($detail) { "$detail" } else { Get-PvmErrorText -ErrorRecord $ErrorRecord }
+    $exception.Data['PvmWriteCode'] = "$($ErrorRecord.Exception.Data['PvmWrite'])"
     $exception
 }
 
@@ -4436,8 +4443,11 @@ function Invoke-PvmDisarm {
         # A write's stop ends with this sentence, which is not true once a VM has run.
         $cause = $cause -replace '\s*Nothing was started\.$', ''
         $name = [IO.Path]::GetFileName($Disk)
-        # On Linux the write can stop once the file is pointed away (SyncAfter).
-        if ((Test-PvmLinuxHost) -and -not (Test-PvmDescriptorArmed -Path $Disk)) {
+        # On Linux the write can stop once the file is pointed away (SyncAfter). A file that is gone
+        # is not: a stick that was pulled out still holds the armed one.
+        $code = ''
+        for ($exception = $_.Exception; $null -ne $exception; $exception = $exception.InnerException) { if ($exception.Data['PvmWriteCode']) { $code = "$($exception.Data['PvmWriteCode'])" } }
+        if ($code -ceq 'SyncAfter' -and [IO.File]::Exists($Disk) -and -not (Test-PvmDescriptorArmed -Path $Disk)) {
             # The cause can name the step of a cut-off write, which would put the version before the
             # disarm back, so only the log has it.
             Write-PvmLog -Path $log -Message "Note: $name is pointed away from the stick, but the system did not say that this is on the disk: $cause"

@@ -262,6 +262,17 @@ Describe 'The stick on Linux' {
             Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -BeLike 'The launcher runs from a folder that is not on a partition of a disk*'
         }
 
+        It 'stops when lsblk gives the partition no device number: <Case>' -ForEach @(@{ Case = 'null on both sides'; Value = '' }, @{ Case = 'missing'; Value = 'x' }) {
+            $json = $script:blockJson | ConvertFrom-Json
+            $partition = $json.blockdevices[1].children[2]
+            if ($Case -eq 'missing') { $partition.PSObject.Properties.Remove('maj:min') } else {
+                $partition.'maj:min' = $null
+                $script:mountJson = Get-TestMountJson -Change @{ 'maj:min' = $null }
+            }
+            $script:blockJson = ConvertTo-Json -InputObject $json -Depth 8
+            Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -Match '^The (launcher cannot read the answer of the program lsblk|launcher runs from a folder that is not on a partition)'
+        }
+
         It 'stops when the kernel''s device of the mount changed since the launcher started' {
             $location = Get-TestLocation
             $script:mountJson = Get-TestMountJson -Change @{ 'maj:min' = '0:71' }
@@ -363,6 +374,13 @@ Describe 'The stick on Linux' {
         It 'stop a start while the whole disk is opened by LVM, RAID or encryption' {
             $json = $script:blockJson | ConvertFrom-Json
             $json.blockdevices[1].children = @($json.blockdevices[1].children) + [pscustomobject]@{ name = 'x'; kname = 'dm-0'; path = '/dev/mapper/x'; type = 'lvm'; start = $null; mountpoints = @($null) }
+            $script:blockJson = ConvertTo-Json -InputObject $json -Depth 8
+            Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' | Should -BeLike '*is open on this PC (opened by LVM, RAID or encryption)*'
+        }
+
+        It 'stop a start by name while a partition is mapped a second time, which has no start' {
+            $json = $script:blockJson | ConvertFrom-Json
+            $json.blockdevices[1].children = @($json.blockdevices[1].children) + [pscustomobject]@{ name = 'sdq1'; kname = 'dm-0'; path = '/dev/mapper/sdq1'; type = 'part'; start = $null; mountpoints = @($null) }
             $script:blockJson = ConvertTo-Json -InputObject $json -Depth 8
             Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' | Should -BeLike '*is open on this PC (opened by LVM, RAID or encryption)*'
         }
@@ -582,6 +600,46 @@ Describe 'Writes on Linux' {
             $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new } catch { $_ }
             $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'SyncAfter'
             @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 0
+        }
+
+        It 'keep the refusal when the new file cannot be taken away again' {
+            Mock -ModuleName PortableVM Remove-PvmWriteCopy { throw [IO.IOException]::new('read-only') }
+            $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new } catch { $_ }
+            $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'SyncAfter'
+        }
+
+        It 'leave a new file that another program wrote meanwhile' {
+            Mock -ModuleName PortableVM Invoke-PvmNative {
+                $script:syncs++
+                if ($script:syncs -eq 2) { [IO.File]::WriteAllBytes($script:file, [byte[]](9, 9)) }
+                [pscustomobject]@{ ExitCode = [int]($script:syncs -eq 2); Output = '' }
+            } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
+            $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new } catch { $_ }
+            $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'SyncAfter'
+            [IO.File]::ReadAllBytes($script:file) | Should -Be @(9, 9)
+        }
+
+        It 'never say that a disk file is pointed away when <Case>: quiet <Quiet>' -ForEach @(
+            foreach ($quiet in $false, $true) {
+                @{ Case = 'it is gone with the stick'; Quiet = $quiet }
+                @{ Case = 'another program changed it'; Quiet = $quiet }
+            }
+        ) {
+            [IO.File]::WriteAllText($script:file, "createType=`"fullDevice`"`nRW 9 FLAT `"/dev/sdq`" 0`n")
+            $log = Join-Path $script:folder 'l.log'
+            $context = [pscustomobject]@{ LogPath = $log; Names = $script:names }
+            # The write of the disk file itself, after its two copies.
+            $script:gone = $Case -eq 'it is gone with the stick'
+            Mock -ModuleName PortableVM Invoke-PvmNative {
+                $script:syncs++
+                if ($script:syncs -eq 5) { if ($script:gone) { [IO.File]::Delete($script:file) } else { [IO.File]::WriteAllText($script:file, 'other') } }
+                [pscustomobject]@{ ExitCode = 0; Output = '' }
+            } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
+            $copies = @{ Root = $script:folder; Backups = (Join-Path $script:folder 'backups'); Path = $script:file }
+            $run = { Invoke-PvmDisarm -Context $context -Disk $script:file -Copies $copies -Quiet:$Quiet }
+            if ($Quiet) { & $run | Should -BeFalse }
+            else { Get-TestStop $run | Should -BeLike 'The VM has ended, but the launcher could not point a.vmdk away from the stick, so it still names*' }
+            if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log) | Should -Not -Match 'is pointed away' }
         }
 
         It 'are done when only the folder without the old version could not be forced' {
