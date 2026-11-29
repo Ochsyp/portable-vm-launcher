@@ -6043,3 +6043,224 @@ Describe 'An old version of a backup copy that goes by itself' {
         }
     }
 }
+
+Describe 'A PC that is too small for the VM' {
+    BeforeAll {
+        # Set up a stick and a PC of $PC MB with $Program, whose VM file says $File MB, with the settings $Change.
+        function Initialize-TestSmallPc {
+            param([string]$Program, [int64]$PC, [int64]$File = 16384, [hashtable]$Change = @{})
+            $script:stick = Initialize-TestStick -Name "small-$Program" -Change $Change
+            Set-TestPc -Stick $script:stick -Installed $Program
+            Mock -ModuleName PortableVM Wait-PvmProcessExit {}
+            $script:pc = $PC
+            Mock -ModuleName PortableVM Invoke-PvmGetHostSize { [pscustomobject]@{ Cores = 8; Threads = 16; MemoryMB = $script:pc; FreeMB = $script:pc } }
+            Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'memsize' -Add "memsize = `"$File`"")
+            [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('RAMSize="16384"', "RAMSize=`"$File`""))
+        }
+        # Return the name and the bytes of every file below the VM folders and the backups.
+        function Get-TestAllFile {
+            foreach ($folder in 'VMware', 'VirtualBox', 'LauncherData\backups') {
+                $path = Join-Path $script:stick.Root $folder
+                if (Test-Path -LiteralPath $path) { Get-ChildItem -LiteralPath $path -Recurse -File | Sort-Object FullName | ForEach-Object { "$($_.FullName) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)))" } }
+            }
+        }
+        # Fail unless nothing was started.
+        function Assert-TestNothingStarted {
+            Should -Invoke -CommandName Invoke-PvmStartProcess -ModuleName PortableVM -Times 0 -Exactly
+            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly -ParameterFilter { $ArgumentList[0] -eq 'startvm' }
+        }
+        $script:smallText = { param($VM, $PC, $Extra = '') "This PC has too little memory for the VM: it would get $VM MB of $PC MB, and the PC must keep at least 2048 MB.$Extra Nothing was started." }
+        $script:savedText = ' The VM has a saved state, which needs the memory it was saved with; resume it on a PC with more memory.'
+        $script:asked = $false
+    }
+    BeforeEach { $script:asked = $false }
+    AfterEach {
+        if ($script:stick) {
+            Get-ChildItem -LiteralPath $script:stick.Root -Recurse -File | Where-Object { $_.IsReadOnly } | ForEach-Object { $_.IsReadOnly = $false }
+            Remove-Item -LiteralPath $script:stick.Root -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'stops before any write, or starts as before, in <Program>: <PC> MB, VmSizing <Sizing> <Fixed>, file <File> MB, VM <VM> MB: stops <Stops>' -ForEach @(
+        foreach ($program in 'VMware', 'VirtualBox') {
+            @{ Program = $program; PC = 32768; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 16384; Stops = $false }
+            @{ Program = $program; PC = 16384; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 8192; Stops = $false }
+            @{ Program = $program; PC = 8192; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 4096; Stops = $false }
+            @{ Program = $program; PC = 6144; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 4096; Stops = $false }
+            @{ Program = $program; PC = 6143; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 4096; Stops = $true }
+            @{ Program = $program; PC = 5120; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 4096; Stops = $true }
+            @{ Program = $program; PC = 5120; Sizing = 'Auto'; Fixed = 0; File = 4096; VM = 4096; Stops = $true }
+            @{ Program = $program; PC = 4096; Sizing = 'Auto'; Fixed = 0; File = 16384; VM = 4096; Stops = $true }
+            @{ Program = $program; PC = 16384; Sizing = 'Fixed'; Fixed = 14; File = 4096; VM = 14336; Stops = $false }
+            @{ Program = $program; PC = 16384; Sizing = 'Fixed'; Fixed = 15; File = 4096; VM = 15360; Stops = $true }
+            @{ Program = $program; PC = 16384; Sizing = 'Fixed'; Fixed = 4; File = 16384; VM = 4096; Stops = $false }
+            @{ Program = $program; PC = 16384; Sizing = 'Off'; Fixed = 0; File = 14336; VM = 14336; Stops = $false }
+            @{ Program = $program; PC = 16383; Sizing = 'Off'; Fixed = 0; File = 14336; VM = 14336; Stops = $true }
+            @{ Program = $program; PC = 16384; Sizing = 'Off'; Fixed = 0; File = 16384; VM = 16384; Stops = $true }
+            @{ Program = $program; PC = 32768; Sizing = 'Off'; Fixed = 0; File = 16384; VM = 16384; Stops = $false }
+        }
+    ) {
+        $change = @{ VmSizing = $Sizing }
+        if ($Sizing -eq 'Fixed') { $change.VmCpus = 4; $change.VmMemoryGB = $Fixed }
+        Initialize-TestSmallPc -Program $Program -PC $PC -File $File -Change $change
+        $before = @(Get-TestAllFile)
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $log = @(Get-TestLog -Path $script:stick.Log)
+        if ($Stops) {
+            $extra = if ($Sizing -eq 'Auto') { '' } else { " VmSizing in settings.psd1 is $Sizing; Auto fits the VM to the PC." }
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeExactly (& $script:smallText $VM $PC $extra)
+            @(Get-TestAllFile) | Should -BeExactly $before
+            Assert-TestNothingStarted
+            # The line of the size stays before the stop.
+            $size = @($log | Where-Object { $_ -like 'VM size*' })
+            $size.Count | Should -Be 1
+            [array]::IndexOf($log, $size[0]) | Should -BeLessThan ([array]::IndexOf($log, "STOPPED: $($result.Message)"))
+        } else {
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+            $result.Message | Should -BeExactly ''
+            @($log | Where-Object { $_ -like '*too little memory*' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'names why the size stays, in <Program>, when <Case>' -ForEach @(
+        @{ Program = 'VMware'; Case = 'VMware Workstation is open'; Setup = { $script:testProcesses = @([pscustomobject]@{ Name = 'vmware.exe'; CommandLine = $null }) }; Why = 'VMware Workstation is open and could write its own copy of the .vmx back' }
+        @{ Program = 'VMware'; Case = 'the .vmx is read-only'; Setup = { Set-ItemProperty -LiteralPath $script:stick.Vmx -Name IsReadOnly -Value $true }; Why = 'the .vmx, or its copy below LauncherData\backups, is read-only or a link, which the launcher does not rewrite' }
+        @{ Program = 'VMware'; Case = 'the .vmx sets the CPUs twice'; Setup = { Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'numvcpus' -Add 'numvcpus = "6"', 'numvcpus = "5"') }; Why = 'the .vmx sets numvcpus more than once' }
+        @{ Program = 'VMware'; Case = 'the CPUs are in a form it does not change'; Setup = { Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'numvcpus' -Add 'numvcpus = 6') }; Why = 'the .vmx sets numvcpus in a form the launcher does not change' }
+        @{ Program = 'VirtualBox'; Case = 'the .vbox holds snapshots'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('  </Machine>', '  <Snapshot name="x"/></Machine>')) }; Why = 'the .vbox holds snapshots, whose hardware the launcher leaves as it is' }
+        @{ Program = 'VirtualBox'; Case = 'IOAPIC is off'; Setup = { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('<IOAPIC enabled="true"/>', '<IOAPIC enabled="false"/>')) }; Why = 'IOAPIC is off in the .vbox, which more than one CPU needs' }
+    ) {
+        Initialize-TestSmallPc -Program $Program -PC 8192 -File 16384
+        & $Setup
+        $before = @(Get-TestAllFile)
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.ExitCode | Should -Be 1
+        $result.Message | Should -BeExactly (& $script:smallText 16384 8192 " The launcher left the VM's size as it is, because $Why.")
+        @(Get-TestAllFile) | Should -BeExactly $before
+        Assert-TestNothingStarted
+        Get-TestLog -Path $script:stick.Log | Should -Contain "VM size left as it is, because $Why."
+    }
+
+    It 'starts when a size that stays fits, although the one it would set does not' {
+        Initialize-TestSmallPc -Program 'VMware' -PC 8192 -File 4096 -Change @{ VmSizing = 'Fixed'; VmCpus = 4; VmMemoryGB = 7 }
+        Mock -ModuleName PortableVM Invoke-PvmGetFreeSpace { [int64]1GB }
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.ExitCode | Should -Be 0 -Because $result.Message
+        Get-TestLog -Path $script:stick.Log | Should -Contain 'VM size left as it is, because the stick has too little free space for VMware''s memory file of the larger size.'
+    }
+
+    It 'stops a saved state that is too large before it asks, in <Program>, VmSizing <Sizing>, dry run <Dry>' -ForEach @(
+        foreach ($program in 'VMware', 'VirtualBox') { foreach ($sizing in 'Auto', 'Fixed', 'Off') { foreach ($dry in $false, $true) { @{ Program = $program; Sizing = $sizing; Dry = $dry } } } }
+    ) {
+        $change = @{ VmSizing = $Sizing }
+        if ($Sizing -eq 'Fixed') { $change.VmCpus = 4; $change.VmMemoryGB = 4 }
+        Initialize-TestSmallPc -Program $Program -PC 8192 -File 8192 -Change $change
+        if ($Program -eq 'VMware') { Write-TestFile -Path $script:stick.Vmx -Text ([IO.File]::ReadAllText($script:stick.Vmx) + 'checkpoint.vmState = "Test VM.vmss"' + "`r`n") }
+        else { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('OSType="Debian_64"', 'OSType="Debian_64" stateFile="Snapshots\x.sav"')) }
+        $before = @(Get-TestAllFile)
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -DryRun:$Dry -AskResume { $script:asked = $true; $true }
+        $script:asked | Should -BeFalse
+        $result.ExitCode | Should -Be 1
+        $result.Message | Should -BeExactly (& $script:smallText 8192 8192 $script:savedText)
+        @(Get-TestAllFile) | Should -BeExactly $before
+        Assert-TestNothingStarted
+        # It is said once.
+        @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -like '*too little memory*' }).Count | Should -Be 1
+    }
+
+    It 'asks for a saved state that fits, as before, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 8192 -File 6144
+        if ($Program -eq 'VMware') { Write-TestFile -Path $script:stick.Vmx -Text ([IO.File]::ReadAllText($script:stick.Vmx) + 'checkpoint.vmState = "Test VM.vmss"' + "`r`n") }
+        else { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('OSType="Debian_64"', 'OSType="Debian_64" stateFile="Snapshots\x.sav"')) }
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -AskResume { $script:asked = $true; $true }
+        $script:asked | Should -BeTrue
+        $result.ExitCode | Should -Be 0 -Because $result.Message
+    }
+
+    It 'leaves the words of SavedStatePolicy Refuse as they are, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 8192 -File 8192 -Change @{ SavedStatePolicy = 'Refuse' }
+        if ($Program -eq 'VMware') { Write-TestFile -Path $script:stick.Vmx -Text ([IO.File]::ReadAllText($script:stick.Vmx) + 'checkpoint.vmState = "Test VM.vmss"' + "`r`n") }
+        else { [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('OSType="Debian_64"', 'OSType="Debian_64" stateFile="Snapshots\x.sav"')) }
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeLike "The VM has a saved state in $Program, and SavedStatePolicy in settings.psd1 is 'Refuse'*"
+    }
+
+    It 'says first that the VM runs already, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 4096 -File 16384
+        if ($Program -eq 'VMware') { $script:testProcesses = @([pscustomobject]@{ Name = 'vmware-vmx.exe'; CommandLine = "vmware-vmx.exe `"$($script:stick.Vmx)`"" }) }
+        else {
+            $script:testProcesses = @([pscustomobject]@{ Name = 'VirtualBoxVM.exe'; CommandLine = $null })
+            Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = "VMState=`"running`"" } } -ParameterFilter { $ArgumentList[0] -eq 'showvminfo' }
+        }
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.ExitCode | Should -Be 0 -Because $result.Message
+        $result.Message | Should -BeExactly 'The VM is already running.'
+    }
+
+    It 'logs the stop of a dry run, carries on and writes nothing, in <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+        Initialize-TestSmallPc -Program $Program -PC 5120 -File 16384
+        $before = @(Get-TestAllFile)
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -DryRun
+        $result.ExitCode | Should -Be 1
+        $result.Message | Should -BeExactly (& $script:smallText 4096 5120)
+        @(Get-TestAllFile) | Should -BeExactly $before
+        $log = @(Get-TestLog -Path $script:stick.Log)
+        @($log | Where-Object { $_ -like '*too little memory*' }).Count | Should -Be 1
+        @($log | Where-Object { $_ -like 'DRY RUN - would start *' }).Count | Should -Be 1
+        Assert-TestNothingStarted
+    }
+
+    It 'goes on as today when the PC''s memory cannot be read, in <Program>: <Case>, VmSizing <Sizing>' -ForEach @(
+        foreach ($program in 'VMware', 'VirtualBox') {
+            foreach ($sizing in 'Auto', 'Off') {
+                @{ Program = $program; Sizing = $sizing; Case = 'an error'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'No CIM.' } } }
+                @{ Program = $program; Sizing = $sizing; Case = 'nothing'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { $null } } }
+                @{ Program = $program; Sizing = $sizing; Case = 'no memory'; Set = { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { [pscustomobject]@{ Cores = 8; Threads = 16; MemoryMB = 0; FreeMB = 0 } } } }
+            }
+        }
+    ) {
+        Initialize-TestSmallPc -Program $Program -PC 4096 -File 16384 -Change @{ VmSizing = $Sizing }
+        & $Set
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.ExitCode | Should -Be 0 -Because $result.Message
+        if ($Sizing -eq 'Auto') { Get-TestLog -Path $script:stick.Log | Should -Contain 'VM size left as it is, because this PC''s cores and memory cannot be read.' }
+    }
+
+    It 'goes on as today when the VM''s memory cannot be read, in VMware: <Case>' -ForEach @(
+        @{ Case = 'missing'; Lines = @() }, @{ Case = 'twice'; Lines = @('memsize = "16384"', 'memsize = "15360"') }, @{ Case = 'no number'; Lines = @('memsize = "much"') }, @{ Case = 'empty'; Lines = @('memsize = ""') }
+        @{ Case = 'negative'; Lines = @('memsize = "-16384"') }, @{ Case = 'zero'; Lines = @('memsize = "0"') }, @{ Case = 'too long'; Lines = @('memsize = "99999999999999999999"') }, @{ Case = 'in a comment'; Lines = @('# memsize = "16384"') }
+    ) {
+        Initialize-TestSmallPc -Program 'VMware' -PC 4096 -Change @{ VmSizing = 'Off' }
+        Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'memsize' -Add $Lines)
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).ExitCode | Should -Be 0
+    }
+
+    It 'reads the .vmx''s memory as VMware does: <Line>' -ForEach @(
+        @{ Line = 'memsize = "16384"' }, @{ Line = 'MEMSIZE="16384"' }, @{ Line = '  memSize   =   "16384" # note' }, @{ Line = 'memsize = 16384' }
+    ) {
+        Initialize-TestSmallPc -Program 'VMware' -PC 16384 -Change @{ VmSizing = 'Off' }
+        Write-TestFile -Path $script:stick.Vmx -Text (Get-TestVmxText -Without 'memsize' -Add $Line)
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeLike '*it would get 16384 MB of 16384 MB*'
+    }
+
+    It 'goes on as today when the VM''s memory cannot be read, in VirtualBox: <Tag>' -ForEach @(
+        @{ Tag = '' }, @{ Tag = '<Memory/>' }, @{ Tag = '<Memory RAMSize="much"/>' }, @{ Tag = '<Memory RAMSize="0"/>' }
+        @{ Tag = '<Memory RAMSize="16384"/><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="1"/></ExtraData>' }
+    ) {
+        Initialize-TestSmallPc -Program 'VirtualBox' -PC 4096 -Change @{ VmSizing = 'Off' }
+        [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('<Memory RAMSize="16384"/>', $Tag))
+        $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+        $result.ExitCode | Should -Be 0 -Because $result.Message
+    }
+
+    It 'counts the largest memory of a .vbox with snapshots, and asks nothing of VirtualBox.xml' {
+        Initialize-TestSmallPc -Program 'VirtualBox' -PC 16384 -File 4096 -Change @{ VmSizing = 'Off' }
+        [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('  </Machine>', '  <Snapshot name="x"><Hardware><Memory RAMSize="15000"/></Hardware></Snapshot></Machine>'))
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeLike '*it would get 15000 MB of 16384 MB*'
+        # A setting in VirtualBox.xml that Linux stops at changes nothing here.
+        [IO.File]::WriteAllText($script:stick.Vbox, [IO.File]::ReadAllText($script:stick.Vbox).Replace('RAMSize="15000"', 'RAMSize="4096"'))
+        [IO.File]::WriteAllText($script:stick.VirtualBoxXml, [IO.File]::ReadAllText($script:stick.VirtualBoxXml).Replace('</MachineRegistry>', '</MachineRegistry><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="1"/></ExtraData>'))
+        (Invoke-PortableVM -LauncherPath $script:stick.Launcher).ExitCode | Should -Be 0
+    }
+}
+
