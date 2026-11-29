@@ -559,8 +559,9 @@ function Get-DeployLeftoverStep {
 # Disarm the descriptor copy $Path in place (ConvertTo-PvmDisarmedDescriptorText, every other
 # byte kept) through the launcher's safe write (Write-PvmFile), and return whether it changed.
 # Copies that an earlier write left beside it stop it, a disarmed copy too, as does an armed
-# version that cannot be removed after the disarm, with the step to take behind -Verbose; the
-# tool removes nothing it did not write in the same step.
+# version that cannot be removed after the disarm, with the step to take behind -Verbose; one that
+# went by itself after the tries stops nothing when the copy reads back as written (Test-PvmWriteDone).
+# The tool removes nothing it did not write in the same step.
 function Set-DeployDisarmedCopy {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([bool])]
@@ -574,10 +575,16 @@ function Set-DeployDisarmedCopy {
     $disarmed = ConvertTo-PvmDisarmedDescriptorText -Text $text
     if ($disarmed -ceq $text) { return $false }
     if (-not $PSCmdlet.ShouldProcess($Path, 'Disarm the descriptor copy')) { return $false }
-    $left = Write-PvmFile -Path $Path -Bytes $latin1.GetBytes($disarmed) -Expected $bytes
+    $written = $latin1.GetBytes($disarmed)
+    $left = Write-PvmFile -Path $Path -Bytes $written -Expected $bytes
     if ($left) {
         # The same step as at the next run. A copy that it puts back is disarmed again by the next run.
-        throw (Get-PvmWriteException -Code 'Leftover' -Message 'A copy was disarmed, but its armed version could not be removed from beside it.' -Detail (Get-PvmLeftoverProblem -Path $Path))
+        $problem = Get-PvmLeftoverProblem -Path $Path
+        if ($problem -or -not (Test-PvmWriteDone -Path $Path -Bytes $written)) {
+            $code = if ($problem) { 'Leftover' } else { 'OldStays' }
+            throw (Get-PvmWriteException -Code $code -Message 'A copy was disarmed, but its armed version could not be removed from beside it.' -Detail $(if ($problem) { $problem } else { "$left could not be removed." }))
+        }
+        Write-Verbose (Get-PvmLateOldNote -Path $Path)
     }
     $true
 }
