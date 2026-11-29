@@ -1206,6 +1206,87 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         [IO.File]::ReadAllText("$copy.pvm-old") | Should -BeLike '*"\\.\PhysicalDrive1"*'
     }
 
+    It 'goes on when the armed version of a copy it disarmed went by itself after the tries' {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        $script:tries = 0
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+            $script:tries++
+            if ($script:tries -eq 3) { [IO.File]::Delete($Path) }
+            throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+        } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
+        $output = @(Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings -Verbose 4>&1)
+        @($output | Where-Object { $_ -is [Management.Automation.VerboseRecord] -and $_.Message -ceq 'Note: the old version of stick.vmdk.orig could not be removed at first, but is gone now' }).Count | Should -Be 1
+        ($output | Where-Object { $_ -isnot [Management.Automation.VerboseRecord] }).Applied | Should -BeTrue
+        $script:tries | Should -Be 3
+        [IO.File]::ReadAllText((Join-Path $script:legacy 'VMware\stick.vmdk.orig')) | Should -BeExactly (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
+        Join-Path $script:legacy 'VMware\stick.vmdk.orig.pvm-old' | Should -Not -Exist
+    }
+
+    It 'names no step of a copy whose leftover went while it looked, but stops at one it cannot look at: <Case>' -ForEach @(
+        @{ Case = 'it went'; Went = $true; Lists = $true; Named = 0 }
+        @{ Case = 'the folder still lists it, as with a path that is too long'; Went = $false; Lists = $true; Named = 1 }
+        @{ Case = 'the folder cannot be listed any more'; Went = $true; Lists = $false; Named = 1 }
+    ) {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
+        Write-TestFile -Path $script:held -Text (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
+        Write-TestFile -Path "$script:held.pvm-old" -Text 'x'
+        @(Get-DeployLeftoverStep -Folder $script:legacy).Count | Should -Be 1
+        $script:went = $Went
+        Mock Get-PvmLeftoverProblem { if ($script:went) { [IO.File]::Delete("$script:held.pvm-old") }; '' }
+        if (-not $Lists) { Mock Get-PvmFolderName { throw [IO.IOException]::new('The device is not ready.', [int]0x80070015) } }
+        $steps = @(Get-DeployLeftoverStep -Folder $script:legacy)
+        $steps.Count | Should -Be $Named
+        if ($Named) { $steps[0] | Should -BeExactly "A write of $script:held did not finish, and its copy beside it cannot be looked at, as with a path that is too long. Look at it by hand." }
+    }
+
+    It 'does not say that a copy is gone when its whole folder went, as with a pulled stick' {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
+        Write-TestFile -Path $script:held -Text (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')
+        $script:tries = 0
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+            $script:tries++
+            if ($script:tries -eq 3) { [IO.Directory]::Move($script:legacy, "$script:legacy.away") }
+            throw [IO.DirectoryNotFoundException]::new('gone')
+        } -ParameterFilter { $Path -like '*stick.vmdk.orig.pvm-old' }
+        $thrown = try { $null = Set-DeployDisarmedCopy -Path $script:held } catch { $_ }
+        finally { if ([IO.Directory]::Exists("$script:legacy.away")) { [IO.Directory]::Move("$script:legacy.away", $script:legacy) } }
+        $thrown.Exception.Message | Should -BeExactly 'A copy was disarmed, but its armed version could not be removed from beside it.'
+        [IO.File]::ReadAllText("$script:held.pvm-old") | Should -Match 'PhysicalDrive1'
+        # With the folder back, the next run stops at the armed version.
+        @(Get-DeployLeftoverStep -Folder $script:legacy).Count | Should -Be 1
+    }
+
+    It 'stops in plain words when that version went but the copy <Case>' -ForEach @(
+        @{ Case = 'is not as written'; Set = { [IO.File]::AppendAllText($script:held, ' ') }; Cause = 'A copy was disarmed, but its armed version could not be removed from beside it' }
+        @{ Case = 'is gone too'; Set = { [IO.File]::Delete($script:held) }; Cause = 'A copy was disarmed, but it is gone now, and so is its armed version. Check the copies below LauncherData\backups\legacy' }
+        @{ Case = 'is the armed version again'; Set = { [IO.File]::WriteAllText($script:held, (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')) }; Cause = 'A copy was disarmed, but its armed version could not be removed from beside it' }
+    ) {
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        $script:tries = 0
+        $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
+        $script:set = $Set
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+            $script:tries++
+            if ($script:tries -eq 3) { [IO.File]::Delete($Path); & $script:set }
+            throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+        } -ParameterFilter { $Path -like '*\backups\legacy\VMware\stick.vmdk.orig.pvm-old' }
+        $thrown = try { $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } catch { $_ }
+        $thrown.Exception.Message | Should -BeLike ('The migration stopped part way, but the launcher in Launcher still works with Launcher\settings.psd1. Run the same command again to finish it. ' +
+            "Cause: $Cause (-Verbose shows the details).")
+        $thrown.Exception.Message | Should -Not -BeLike '*Cannot bind*'
+        $thrown.Exception.Message.Contains($script:target) | Should -BeFalse
+    }
+
     It 'keeps LauncherData''s settings and names on a resume and finishes, <Case>' -ForEach @(
         @{ Case = 'with the same name given again'; Extra = @{ GuestName = 'Test OS' } }
         @{ Case = 'without names'; Extra = @{} }
@@ -1670,6 +1751,7 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended, so the launcher pointed it away once more'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'Note: the old version of stick.vmdk could not be removed at first, but is gone now'; Kind = 'note: an old version of a file went late' }
+        @{ Message = 'Note: the old version of stick.vmdk.previous.orig could not be removed at first, but is gone now'; Kind = 'note: an old version of a file went late' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: it holds a disk line that the launcher cannot read'; Kind = 'note: a disk file could not be pointed away from the stick' }
         @{ Message = 'Note: stick.vmdk is pointed away from the stick, but a write of it did not finish: x'; Kind = 'note: a disk file is pointed away, but its write did not finish' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: Access to the path is denied.'; Kind = 'note: a disk file could not be pointed away from the stick' }

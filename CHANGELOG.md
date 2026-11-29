@@ -352,6 +352,21 @@ All notable changes to this project are listed here. The format follows
     beside the file and it holds exactly what was written. It stopped before with "The launcher
     could not remove ... after it rewrote ... Check both, then start again.", and put back a copy
     one version too old. On Linux, where a stop stays, that copy is kept too.
+- The same for the copy of the version before, in the launcher and the deploy tool (request r40,
+  d262, "Build it: go on, with a note"). When the old version of such a copy could not be removed in
+  three tries, but went by itself then, the launcher and the deploy go on, with "Note: the old
+  version of stick.vmdk.previous.orig could not be removed at first, but is gone now" in the log, or
+  behind -Verbose, when nothing is left beside the copy and it holds exactly what was written. It
+  stopped before with an internal text ("Cannot bind argument to parameter 'Detail' because it is an
+  empty string."), the copy had lost the version before, and after a VMware run the disk file stayed
+  pointed at the stick; the deploy's migration stopped part way. Where it must not go on and no step
+  is there, the launcher says "The launcher could not write the copy ..., because its version before
+  could not be removed from beside it, so it did not rewrite ...." The note of a copy that was put
+  back is the one above when its old version is gone and the copy is whole; when that cannot be
+  told, "Note: the launcher could not tell whether ... was put back as it was before the failed
+  rewrite, because its version before could not be removed from beside it at first." The deploy tool
+  says when a copy it disarmed is gone, names no step for a leftover that went meanwhile, and stops
+  at one that the folder still lists but that it cannot look at.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records

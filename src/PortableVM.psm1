@@ -2406,13 +2406,16 @@ function Save-PvmFirstCopy {
 # already stays as it is. With -Disarm the bytes are a descriptor's, and the copy names the
 # disarmed device. When it replaced a copy, it returns the bytes it replaced (Replaced) and wrote
 # (Written), with which Restore-PvmPreviousCopy puts that copy back if the rewrite then fails. A
-# version before of the copy that cannot be removed throws a Leftover refusal.
+# version before of the copy that cannot be removed throws a Leftover refusal, or an OldStays one when
+# no step is there for it; one that went by itself after the tries gets a note in the log at $LogPath
+# when the copy is whole (Test-PvmWriteDone).
 function Save-PvmPreviousCopy {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes,
         [Parameter(Mandatory)][string]$BackupPath,
+        [string]$LogPath = '',
         [switch]$Disarm
     )
     [byte[]]$copy = $Bytes
@@ -2426,8 +2429,14 @@ function Save-PvmPreviousCopy {
         if (Test-PvmSameContent -Left $current -Right $copy) { return }
         $left = Write-PvmFile -Path $BackupPath -Bytes $copy -Expected $current
         if ($left) {
-            # The file is not rewritten then, so the step that puts the copy before back is right.
-            throw (Get-PvmWriteException -Code 'Leftover' -Message 'The copy was written, but its version before could not be removed from beside it.' -Detail (Get-PvmLeftoverProblem -Path $BackupPath))
+            # The step first, so that a version that goes between the two looks stops as before.
+            $problem = Get-PvmLeftoverProblem -Path $BackupPath
+            if ($problem -or -not (Test-PvmWriteDone -Path $BackupPath -Bytes $copy)) {
+                # The file is not rewritten then, so the step that puts the copy before back is right.
+                $code = if ($problem) { 'Leftover' } else { 'OldStays' }
+                throw (Get-PvmWriteException -Code $code -Message 'The copy was written, but its version before could not be removed from beside it.' -Detail $(if ($problem) { $problem } else { "$left could not be removed." }))
+            }
+            if ($LogPath) { Write-PvmLog -Path $LogPath -Message (Get-PvmLateOldNote -Path $BackupPath) }
         }
         [pscustomobject]@{ Replaced = $current; Written = $copy }
     } else {
@@ -2448,7 +2457,11 @@ function Restore-PvmPreviousCopy {
     )
     try {
         $left = Write-PvmFile -Path $BackupPath -Bytes $Previous.Replaced -Expected $Previous.Written
-        if ($left) { Write-PvmLog -Path $LogPath -Message "Note: $left could not be removed after the copy was put back; the next start stops at it and names the step to take." }
+        if (-not $left) { return }
+        $note = if (Get-PvmLeftoverProblem -Path $BackupPath) { "Note: $left could not be removed after the copy was put back; the next start stops at it and names the step to take." }
+        elseif (Test-PvmWriteDone -Path $BackupPath -Bytes $Previous.Replaced) { Get-PvmLateOldNote -Path $BackupPath }
+        else { "Note: the launcher could not tell whether $BackupPath was put back as it was before the failed rewrite, because its version before could not be removed from beside it at first." }
+        Write-PvmLog -Path $LogPath -Message $note
     } catch {
         Write-PvmLog -Path $LogPath -Message "Note: $BackupPath could not be put back as it was before the failed rewrite, because $(Get-PvmWriteCause -ErrorRecord $_ -Path $BackupPath)."
     }
@@ -2566,6 +2579,7 @@ function Get-PvmWriteCause {
     )
     switch ("$($ErrorRecord.Exception.Data['PvmWrite'])") {
         'Leftover' { return 'an earlier write of it did not finish' }
+        'OldStays' { return 'its version before could not be removed from beside it' }
         'Exists' { return 'an item of that name is in the way' }
         'Missing' { return 'it is missing' }
         'NotAFile' { return 'a folder has its name' }
@@ -2681,7 +2695,7 @@ function Save-PvmFileChange {
     try {
         Save-PvmFirstCopy -Bytes $Change.Old -BackupPath $Change.FirstBackup -Disarm:$Change.Disarm
         $copy = $Change.PreviousBackup
-        $previous = Save-PvmPreviousCopy -Bytes $Change.Old -BackupPath $Change.PreviousBackup -Disarm:$Change.Disarm
+        $previous = Save-PvmPreviousCopy -Bytes $Change.Old -BackupPath $Change.PreviousBackup -LogPath $LogPath -Disarm:$Change.Disarm
     } catch {
         if (-not (Test-PvmWriteError -ErrorRecord $_)) { throw }
         $leftover = Get-PvmLeftoverProblem -Path $copy
@@ -2717,7 +2731,7 @@ function Save-PvmFileChange {
         # The step first, so that an old version that goes between the two looks stops as before.
         $step = Get-PvmLeftoverStep -Path $Change.Path
         if ($null -eq $step -and (Test-PvmWriteDone -Path $Change.Path -Bytes $Change.New)) {
-            Write-PvmLog -Path $LogPath -Message "Note: the old version of $([IO.Path]::GetFileName($Change.Path)) could not be removed at first, but is gone now"
+            Write-PvmLog -Path $LogPath -Message (Get-PvmLateOldNote -Path $Change.Path)
             return
         }
         # The step puts the version before back, so that copy goes back as it was too, unless the
@@ -2728,6 +2742,15 @@ function Save-PvmFileChange {
         if (-not $problem) { $problem = "The launcher could not remove $left after it rewrote $($Change.Path). Check both, then start again." }
         throw (Get-PvmStopException -Message "$problem Nothing was started.")
     }
+}
+
+# Return the log's note for a write of the file $Path whose old version went by itself after the
+# tries to remove it.
+function Get-PvmLateOldNote {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Path)
+    "Note: the old version of $([IO.Path]::GetFileName($Path)) could not be removed at first, but is gone now"
 }
 
 # Return whether a write of the bytes $Bytes to the file $Path is whole: its folder lists neither
