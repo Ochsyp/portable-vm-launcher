@@ -553,8 +553,25 @@ function Get-DeployLeftoverStep {
     if (-not (Test-Path -LiteralPath $Folder -PathType Container)) { return }
     $names = @(Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | Where-Object { $_.Name -like '*.pvm-tmp' -or $_.Name -like '*.pvm-old' } |
             ForEach-Object { $_.FullName.Substring(0, $_.FullName.Length - '.pvm-tmp'.Length) } | Sort-Object -Unique)
-    # A copy can go between the two looks, and then there is no step.
-    foreach ($name in $names) { $step = Get-PvmLeftoverProblem -Path $name; if ($step) { $step } }
+    foreach ($name in $names) {
+        $step = Get-PvmLeftoverProblem -Path $name
+        if ($step) { $step; continue }
+        # It can go between the two looks, and then there is no step. One that the folder still lists
+        # could not be looked at.
+        if (Test-DeployListed -Path "$name.pvm-old", "$name.pvm-tmp") { "A write of $name did not finish, and its copy beside it cannot be looked at, as with a path that is too long. Look at it by hand." }
+    }
+}
+
+# Return whether the folder of one of the paths $Path lists it, or cannot be listed.
+function Test-DeployListed {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string[]]$Path)
+    foreach ($one in $Path) {
+        try { if (@(Get-PvmFolderName -Path (Split-Path -Path $one)) -contains (Split-Path -Path $one -Leaf)) { return $true } }
+        catch { return $true }
+    }
+    $false
 }
 
 # Disarm the descriptor copy $Path in place (ConvertTo-PvmDisarmedDescriptorText, every other
@@ -583,7 +600,7 @@ function Set-DeployDisarmedCopy {
         $problem = Get-PvmLeftoverProblem -Path $Path
         if ($problem -or -not (Test-PvmWriteDone -Path $Path -Bytes $written)) {
             $code = if ($problem) { 'Leftover' } else { 'OldStays' }
-            $message = if ($problem -or [IO.File]::Exists($Path)) { 'A copy was disarmed, but its armed version could not be removed from beside it.' }
+            $message = if ($problem -or (Test-DeployListed -Path $Path, "$Path.pvm-old", "$Path.pvm-tmp")) { 'A copy was disarmed, but its armed version could not be removed from beside it.' }
             else { 'A copy was disarmed, but it is gone now, and so is its armed version. Check the copies below LauncherData\backups\legacy.' }
             throw (Get-PvmWriteException -Code $code -Message $message -Detail $(if ($problem) { $problem } else { "$left could not be removed." }))
         }
