@@ -1669,6 +1669,8 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'stick.vmdk: pointed away from the stick'; Kind = 'descriptor pointed away from the stick' }
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended, so the launcher pointed it away once more'; Kind = 'descriptor armed again after the VM ended' }
         @{ Message = 'stick.vmdk: pointed at the stick again after the VM ended'; Kind = 'descriptor armed again after the VM ended' }
+        @{ Message = 'Note: the old version of stick.vmdk could not be removed at first, but is gone now'; Kind = 'note: an old version of a file went late' }
+        @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: it holds a disk line that the launcher cannot read'; Kind = 'note: a disk file could not be pointed away from the stick' }
         @{ Message = 'Note: stick.vmdk is pointed away from the stick, but a write of it did not finish: x'; Kind = 'note: a disk file is pointed away, but its write did not finish' }
         @{ Message = 'Note: stick.vmdk could not be pointed away from the stick: Access to the path is denied.'; Kind = 'note: a disk file could not be pointed away from the stick' }
         @{ Message = 'Note: stick.vmdk is pointed away from the stick, but the system did not say that this is on the disk: x'; Kind = 'note: a disk file is pointed away, but not confirmed on the disk' }

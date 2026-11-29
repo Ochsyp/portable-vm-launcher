@@ -5494,3 +5494,276 @@ Describe 'What is known of a disk file' {
         }
     }
 }
+
+Describe 'A disk line that the launcher cannot read' -Tag 'WindowsOnly' {
+    BeforeAll {
+        $script:mayText = "The VM has ended, but the launcher could not point stick.vmdk away from the stick, so it may still name the stick's disk. Start the VM only through the launcher.`n`nstick.vmdk holds a disk line that the launcher cannot read."
+
+        # Put the line $script:line into the descriptor $Path, $script:end after it: after its last
+        # line, or with $script:first before its first extent.
+        function Add-TestDiskLine {
+            param([string]$Path)
+            $text = [IO.File]::ReadAllText($Path)
+            $text = if ($script:first) { $text.Insert($text.IndexOf('RW '), $script:line + $script:end) } else { $text + $script:line + $script:end }
+            [IO.File]::WriteAllText($Path, $text, [Text.Encoding]::GetEncoding(28591))
+        }
+        function Initialize-TestDiskLine {
+            param([string]$Program, [string]$Line = 'RW 9 FLAT \\.\PhysicalDrive3 0', [string]$End = "`r`n", [bool]$First = $false)
+            $script:stick = Initialize-TestStick -Name "line-$Program"
+            Set-TestPc -Stick $script:stick -Installed $Program
+            Mock -ModuleName PortableVM Wait-PvmProcessExit {}
+            $script:line = $Line; $script:end = $End; $script:first = $First; $script:checks = 0
+            $script:disk = if ($Program -eq 'VMware') { $script:stick.VMwareDisk } else { $script:stick.VirtualBoxDisk }
+        }
+    }
+    AfterEach { if ($script:stick) { Remove-Item -LiteralPath $script:stick.Root -Recurse -Force -ErrorAction SilentlyContinue } }
+
+    Context 'beside a normal one' {
+        It 'stops after the VM''s end, and the log never says that the file is pointed away: <Program>, <Line>' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') {
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0' }
+                @{ Program = $program; Line = 'RW 9 VMFSRAW "\\.\PhysicalDrive3" 0' }
+                @{ Program = $program; Line = 'RW 9 FLAT "\\.\PhysicalDrive3" 0 x' }
+                @{ Program = $program; Line = 'rw 9 flat \\.\PhysicalDrive3 0' }
+                @{ Program = $program; Line = "`t RdOnly 9 VMFS `"a`"" }
+                @{ Program = $program; Line = 'NOACCESS 9 SPARSE "a"' }
+                @{ Program = $program; Line = 'RW 9 ZERO "\\.\PhysicalDrive3"' }
+                @{ Program = $program; Line = 'RW 9 FLAT "//./PhysicalDrive3" 0' }
+                @{ Program = $program; Line = 'RW' }
+                @{ Program = $program; Line = "`fRW 9 FLAT \\.\PhysicalDrive3 0" }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; First = $true }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`n" }
+                @{ Program = $program; Line = 'RW 9 FLAT \\.\PhysicalDrive3 0'; End = "`r" }
+                @{ Program = $program; Line = "# x`rRW 9 FLAT \\.\PhysicalDrive3 0"; End = '' }
+            }
+        ) {
+            $more = @{}
+            if ($null -ne $End) { $more.End = $End }
+            if ($First) { $more.First = $true }
+            Initialize-TestDiskLine -Program $Program -Line $Line @more
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:checks -eq 2) { Add-TestDiskLine -Path $script:disk }; $false }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeExactly $script:mayText
+            # The lines that the launcher reads are pointed away.
+            [IO.File]::ReadAllText($script:disk) | Should -Not -Match 'RW 2500000 FLAT "\\\\\.\\PhysicalDrive3"'
+            [IO.File]::ReadAllText($script:disk) | Should -Match 'PortableVM-disarmed'
+            $log = @(Get-TestLog -Path $script:stick.Log)
+            @($log | Where-Object { $_ -like '*pointed away from the stick' }) | Should -BeNullOrEmpty
+            @($log | Where-Object { $_ -ceq 'Note: stick.vmdk could not be pointed away from the stick: it holds a disk line that the launcher cannot read' }).Count |
+                Should -Be ([int]($Program -eq 'VirtualBox'))
+        }
+
+        It 'stops when the line comes after the first disarm, in VirtualBox''s second read' {
+            Initialize-TestDiskLine -Program 'VirtualBox'
+            Mock -ModuleName PortableVM Wait-PvmProcessExit { Add-TestDiskLine -Path $script:disk }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeExactly $script:mayText
+        }
+
+        It 'is not called pointed away after <Case>: <Program>' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') { @{ Program = $program; Case = 'a failed start' }; @{ Program = $program; Case = 'a VM that did not start' } }
+        ) {
+            Initialize-TestDiskLine -Program $Program
+            if ($Case -eq 'a VM that did not start') { Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { Add-TestDiskLine -Path $script:disk }; $false } }
+            elseif ($Program -eq 'VMware') { Mock -ModuleName PortableVM Invoke-PvmStartProcess { Add-TestDiskLine -Path $script:disk; throw [ComponentModel.Win32Exception]::new(2) } }
+            else { Mock -ModuleName PortableVM Invoke-PvmNative { Add-TestDiskLine -Path $script:disk; [pscustomobject]@{ ExitCode = 1; Output = 'VBoxManage: error: no luck' } } -ParameterFilter { $ArgumentList[0] -eq 'startvm' } }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 1
+            $first = if ($Case -eq 'a VM that did not start') { "The VM did not start in $Program within 60 s. $Program's window may say why; then start the VM again." }
+            elseif ($Program -eq 'VMware') { 'Unexpected error while starting the VM: *' } else { "VirtualBox could not start the VM:`n`nVBoxManage: error: no luck" }
+            $result.Message | Should -BeLike "$first`n`nstick.vmdk may name the stick's disk now. Start the VM only through the launcher."
+            @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -like '*pointed away from the stick' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'is no alarm' {
+        It 'for a normal run whose descriptor holds <Case>, with the messages and the log of a plain one: <Program>' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') {
+                foreach ($newline in "`r`n", "`n") {
+                    $end = if ($newline -eq "`n") { 'LF' } else { 'CRLF' }
+                    @{ Program = $program; Newline = $newline; Case = "the launcher's two extents, $end"; Text = { param($t) $t } }
+                    @{ Program = $program; Newline = $newline; Case = "a setting the launcher does not know, $end"; Text = { param($t) $t + 'ddb.x-y = "1"' } }
+                    @{ Program = $program; Newline = $newline; Case = "a setting that begins like an access, $end"; Text = { param($t) $t + 'RWmode = "1"' } }
+                    @{ Program = $program; Newline = $newline; Case = "a comment that looks like an extent, $end"; Text = { param($t) $t + '# RW 9 FLAT \\.\PhysicalDrive3 0' } }
+                    @{ Program = $program; Newline = $newline; Case = "a comment with an access, $end"; Text = { param($t) "# Extent description RW`n" + $t } }
+                    @{ Program = $program; Newline = $newline; Case = "blank lines and blanks at the end of an extent, $end"; Text = { param($t) $t.Replace(' ZERO', " ZERO `t") + "`n `t`n" } }
+                    @{ Program = $program; Newline = $newline; Case = "lower case and more blanks, $end"; Text = { param($t) $t.Replace('RW 2500000 FLAT ', " rw  2500000`tflat  ").Replace('RW 1400000 ZERO', 'rw 1400000 zero') } }
+                    @{ Program = $program; Newline = $newline; Case = "a byte order mark, $end"; Text = { param($t) [string]::new([char[]](0xEF, 0xBB, 0xBF)) + $t } }
+                    @{ Program = $program; Newline = $newline; Case = "a byte order mark before the extents, $end"; Text = { param($t) $at = $t.IndexOf('RW '); [string]::new([char[]](0xEF, 0xBB, 0xBF)) + $t.Substring($at) } }
+                    @{ Program = $program; Newline = $newline; Case = "no line end at the end, $end"; Text = { param($t) $t.TrimEnd() } }
+                    @{ Program = $program; Newline = $newline; Case = "two raw extents, $end"; Text = { param($t) $t.Replace('RW 1400000 ZERO', 'RW 1400000 FLAT "\\.\PhysicalDrive3" 2500000') } }
+                    @{ Program = $program; Newline = $newline; Case = "an extent disarmed before, in other letters, $end"; Text = { param($t) $t.Replace('RW 1400000 ZERO', 'RW 1400000 FLAT "\\.\portablevm-DISARMED" 0') } }
+                    @{ Program = $program; Newline = $newline; Case = "a Linux device, $end"; Text = { param($t) $t.Replace('\\.\PhysicalDrive3', '/dev/sdq') } }
+                    @{ Program = $program; Newline = $newline; Case = "read-only and no-access extents, $end"; Text = { param($t) $t.Replace('RW 1400000 ZERO', 'RDONLY 1000000 ZERO' + "`n" + 'NOACCESS 400000 FLAT "\\?\PhysicalDrive3" 9') } }
+                }
+            }
+        ) {
+            Initialize-TestDiskLine -Program $Program
+            $script:text = & $Text (Get-TestStickDescriptorText -Newline $Newline)
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; if ($script:checks -eq 2 -and $null -ne $script:text) { [IO.File]::WriteAllText($script:disk, $script:text, [Text.Encoding]::GetEncoding(28591)) }; $false }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+            $result.Message | Should -BeExactly ''
+            $log = @(Get-TestLog -Path $script:stick.Log)
+            $log | Should -Contain 'stick.vmdk: pointed away from the stick'
+            @($log | Where-Object { $_ -like 'Note: *' -or $_ -like 'STOPPED: *' }) | Should -BeNullOrEmpty
+            # A run of the same stick whose descriptor stays as the launcher wrote it.
+            Remove-Item -LiteralPath $script:stick.Root -Recurse -Force
+            Initialize-TestDiskLine -Program $Program
+            $script:text = $null
+            (Invoke-PortableVM -LauncherPath $script:stick.Launcher).ExitCode | Should -Be 0
+            $log | Should -BeExactly @(Get-TestLog -Path $script:stick.Log)
+        }
+
+        It 'for a file in which nothing is to be changed: <Program>' -ForEach @(@{ Program = 'VMware' }, @{ Program = 'VirtualBox' }) {
+            Initialize-TestDiskLine -Program $Program
+            Mock -ModuleName PortableVM Test-PvmVmRunning {
+                $script:checks++
+                if ($script:checks -eq 1) { return $true }
+                if ($script:checks -eq 2) { [IO.File]::WriteAllText($script:disk, (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed')) }
+                $false
+            }
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+        }
+
+        It 'and the words of a file with no readable disk line stay as they were' {
+            Initialize-TestDiskLine -Program 'VMware'
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -eq 1) { return $true }; [IO.File]::WriteAllText($script:disk, 'RW 9 FLAT \\.\PhysicalDrive3 0'); $false }
+            (Invoke-PortableVM -LauncherPath $script:stick.Launcher).Message | Should -BeLike '*it is not a descriptor that is pointed away from the stick'
+        }
+    }
+}
+
+Describe 'An old version that goes by itself' {
+    BeforeAll {
+        # Let the removal of the old version of $script:target fail three times, then run
+        # $script:after, as when the program that held it did something.
+        function Set-TestLateOld {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper that sets mocks only.')]
+            param()
+            $script:tries = 0
+            $script:armed = $true
+            Mock -ModuleName PortableVM Invoke-PvmSleep {}
+            Mock -ModuleName PortableVM Remove-PvmWriteCopy {
+                if ($script:armed -and $Path -eq "$script:target.pvm-old") {
+                    $script:tries++
+                    if ($script:tries -eq 3) { & $script:after }
+                    throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020)
+                }
+                [IO.File]::Delete($Path)
+            }
+        }
+        function New-TestLateChange {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an object for a test.')]
+            param([string]$Old, [string]$New, [bool]$Disarm)
+            $latin1 = [Text.Encoding]::GetEncoding(28591)
+            Write-TestFile -Path $script:target -Text $Old
+            Write-TestFile -Path "$script:target.previous" -Text 'before'
+            [pscustomobject]@{ Path = $script:target; Old = $latin1.GetBytes($Old); New = $latin1.GetBytes($New); FirstBackup = "$script:target.first"; PreviousBackup = "$script:target.previous"; Disarm = $Disarm; Action = 'x' }
+        }
+        function Get-TestLateStop {
+            param($Change)
+            try { Save-PvmFileChange -Change $Change -LogPath $script:log; '' } catch { $stop = Get-PvmStopMessage -ErrorRecord $_; if ($stop) { $stop } else { "$_" } }
+        }
+        $script:armedText = { Get-TestStickDescriptorText }
+        $script:disarmedText = { (Get-TestStickDescriptorText).Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed') }
+    }
+    BeforeEach {
+        $script:folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $script:target = Join-Path $script:folder 'stick.vmdk'
+        $script:log = Join-Path $script:folder 'l.log'
+        $script:after = { [IO.File]::Delete("$script:target.pvm-old") }
+        Mock -ModuleName PortableVM Write-Host {}
+    }
+
+    Context 'is done' {
+        It 'when the file holds exactly what was written, and the copy fits the version before: <Case>' -ForEach @(
+            @{ Case = 'a disarm'; Old = { & $script:armedText }; New = { & $script:disarmedText }; Disarm = $true; Copy = { & $script:disarmedText } }
+            @{ Case = 'an arm'; Old = { & $script:disarmedText }; New = { & $script:armedText }; Disarm = $true; Copy = { & $script:disarmedText } }
+            @{ Case = 'a .vmx'; Old = { Get-TestVmxText }; New = { Get-TestVmxText -Add 'a = "b"' }; Disarm = $false; Copy = { Get-TestVmxText } }
+            @{ Case = 'a .vbox'; Old = { '<VirtualBox a="0"/>' }; New = { '<VirtualBox a="1"/>' }; Disarm = $false; Copy = { '<VirtualBox a="0"/>' } }
+        ) {
+            $change = New-TestLateChange -Old (& $Old) -New (& $New) -Disarm $Disarm
+            Set-TestLateOld
+            Get-TestLateStop -Change $change | Should -BeExactly ''
+            $script:tries | Should -Be 3
+            [IO.File]::ReadAllText($script:target) | Should -BeExactly (& $New)
+            [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly (& $Copy)
+            @(Get-TestLog -Path $script:log) | Should -BeExactly @('Note: the old version of stick.vmdk could not be removed at first, but is gone now')
+        }
+    }
+
+    Context 'is not done, and everything stays as it was' {
+        It 'when <Case>' -ForEach @(
+            @{ Case = 'it is still there'; Expect = '*remove stick.vmdk.pvm-old, which names the stick''s disk*'; Set = {} }
+            @{ Case = 'the file differs by one byte'; Expect = '*could not remove *stick.vmdk.pvm-old after it rewrote *'; Set = { [IO.File]::Delete("$script:target.pvm-old"); [IO.File]::AppendAllText($script:target, ' ') } }
+            @{ Case = 'the file is gone too'; Expect = '*could not remove *stick.vmdk.pvm-old after it rewrote *'; Set = { [IO.File]::Delete("$script:target.pvm-old"); [IO.File]::Delete($script:target) } }
+            @{ Case = 'the file is the old version again'; Expect = '*could not remove *stick.vmdk.pvm-old after it rewrote *'; Set = { [IO.File]::Delete($script:target); [IO.File]::Move("$script:target.pvm-old", $script:target) } }
+            @{ Case = 'a .pvm-tmp is there'; Expect = '*remove stick.vmdk.pvm-tmp*'; Set = { [IO.File]::Delete("$script:target.pvm-old"); [IO.File]::WriteAllText("$script:target.pvm-tmp", 'x') } }
+        ) {
+            $script:after = $Set
+            $change = New-TestLateChange -Old (& $script:armedText) -New (& $script:disarmedText) -Disarm $true
+            Set-TestLateOld
+            Get-TestLateStop -Change $change | Should -BeLike $Expect
+            $keeps = $Case -eq 'it is still there'
+            [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly $(if ($keeps) { & $script:disarmedText } else { 'before' })
+            if (Test-Path -LiteralPath $script:log) { [IO.File]::ReadAllText($script:log) | Should -Not -Match 'is gone now' }
+        }
+
+        It 'when the file cannot be read' -Tag 'WindowsOnly' {
+            $script:held = $null
+            $script:after = { [IO.File]::Delete("$script:target.pvm-old"); $script:held = [IO.File]::Open($script:target, 'Open', 'Read', 'None') }
+            $change = New-TestLateChange -Old (& $script:armedText) -New (& $script:disarmedText) -Disarm $true
+            Set-TestLateOld
+            try { $stop = Get-TestLateStop -Change $change } finally { if ($script:held) { $script:held.Dispose() } }
+            $stop | Should -BeLike '*could not remove *stick.vmdk.pvm-old after it rewrote *'
+            [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly 'before'
+        }
+
+        It 'when the folder still lists <Case>, though it cannot be opened' -ForEach @(
+            @{ Case = 'the old version'; Names = @('stick.vmdk', 'stick.vmdk.pvm-old') }
+            @{ Case = 'the old version in other letters'; Names = @('stick.vmdk', 'STICK.VMDK.PVM-OLD') }
+            @{ Case = 'a .pvm-tmp'; Names = @('stick.vmdk', 'stick.vmdk.pvm-tmp') }
+            @{ Case = 'nothing that can be read'; Names = $null }
+        ) {
+            # As when its delete is noted, but a program still holds it.
+            $script:names = $Names
+            Mock -ModuleName PortableVM Get-PvmFolderName { if ($null -eq $script:names) { throw [IO.IOException]::new('The device is not ready.', [int]0x80070015) }; $script:names }
+            $change = New-TestLateChange -Old (& $script:armedText) -New (& $script:disarmedText) -Disarm $true
+            Set-TestLateOld
+            Get-TestLateStop -Change $change | Should -BeLike '*could not remove *stick.vmdk.pvm-old after it rewrote *'
+            [IO.File]::ReadAllText("$script:target.previous") | Should -BeExactly 'before'
+        }
+    }
+
+    Context 'in a run' -Tag 'WindowsOnly' {
+        AfterEach { if ($script:stick) { Remove-Item -LiteralPath $script:stick.Root -Recurse -Force -ErrorAction SilentlyContinue } }
+
+        It 'goes on with a note, exit code 0 and the right copy: <Program>, <When>' -ForEach @(
+            foreach ($program in 'VMware', 'VirtualBox') { @{ Program = $program; When = 'at the arm' }; @{ Program = $program; When = 'at the disarm' } }
+        ) {
+            $script:stick = Initialize-TestStick -Name "late-$Program"
+            Set-TestPc -Stick $script:stick -Installed $Program
+            Mock -ModuleName PortableVM Wait-PvmProcessExit {}
+            $script:target = if ($Program -eq 'VMware') { $script:stick.VMwareDisk } else { $script:stick.VirtualBoxDisk }
+            $script:checks = 0
+            Set-TestLateOld
+            $script:armed = $When -eq 'at the arm'
+            Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; if ($script:checks -ge 2) { $script:armed = -not $script:atArm }; $script:checks -lt 2 }
+            $script:atArm = $When -eq 'at the arm'
+            $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
+            $result.ExitCode | Should -Be 0 -Because $result.Message
+            $result.Message | Should -BeExactly ''
+            $log = @(Get-TestLog -Path $script:stick.Log)
+            @($log | Where-Object { $_ -ceq 'Note: the old version of stick.vmdk could not be removed at first, but is gone now' }).Count | Should -Be 1
+            @($log | Where-Object { $_ -ceq 'stick.vmdk: pointed away from the stick' }).Count | Should -Be 1
+            @($log | Where-Object { $_ -like 'STOPPED: *' }) | Should -BeNullOrEmpty
+            [IO.File]::ReadAllText($script:target) | Should -Match 'PortableVM-disarmed'
+            $copy = Get-ChildItem -LiteralPath $script:stick.Backups -Recurse -Filter 'stick.vmdk.previous.orig'
+            [IO.File]::ReadAllText($copy.FullName) | Should -Match 'PortableVM-disarmed'
+        }
+    }
+}
