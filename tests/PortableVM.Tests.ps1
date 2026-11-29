@@ -4436,7 +4436,7 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             [IO.File]::Exists($script:stick.VMwareDisk) | Should -BeFalse
         }
 
-        It 'says the same, with the cause, when the disk file goes while it is written' {
+        It 'says the same when the disk file goes while it is written, with the cause in the log' {
             $script:checks = 0
             Mock -ModuleName PortableVM Test-PvmVmRunning { $script:checks++; $script:checks -lt 2 }
             # The swap of the disarm, which comes after the watch; the arm's goes as always.
