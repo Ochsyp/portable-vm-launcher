@@ -165,6 +165,12 @@ Describe 'The stick on Linux' {
                 Should -BeExactly "The program $Program failed, so the launcher cannot tell which disk is the USB stick. The launcher needs it from util-linux 2.38 or newer. Nothing was started."
         }
 
+        It 'stops naming <Program> when it cannot run' -ForEach @(@{ Program = 'findmnt' }, @{ Program = 'lsblk' }) {
+            $script:broken = "/usr/bin/$Program"
+            Mock -ModuleName PortableVM Invoke-PvmNative { throw 'Permission denied' } -ParameterFilter { $FilePath -eq $script:broken }
+            Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -BeLike "The program $Program failed, so the launcher cannot tell which disk is the USB stick.*"
+        }
+
         It 'stops at an answer that is <Case>' -ForEach @(
             @{ Case = 'empty'; Answer = '' }, @{ Case = 'no JSON'; Answer = 'NAME SIZE' }, @{ Case = 'another shape'; Answer = '{"other": 1}' }, @{ Case = 'no object'; Answer = '[1]' }
         ) {
@@ -377,6 +383,59 @@ Describe 'The stick on Linux' {
     }
 }
 
+Describe 'The launch on Linux' {
+    BeforeEach {
+        Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
+        Mock -ModuleName PortableVM Invoke-PvmFindProgram { "/usr/bin/$Name" }
+        $script:mountJson = Get-TestMountJson
+        $script:blockJson = Get-TestBlockJson
+        Mock -ModuleName PortableVM Invoke-PvmNative { throw "$FilePath was not expected." }
+        Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = $script:mountJson } } -ParameterFilter { $FilePath -eq '/usr/bin/findmnt' }
+        Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = $script:blockJson } } -ParameterFilter { $FilePath -eq '/usr/bin/lsblk' }
+        # The first thing after the stick's checks; what follows is not built on Linux yet.
+        Mock -ModuleName PortableVM Invoke-PvmGetDeviceGuard { throw 'after the checks of /media/user/DATA on /dev/sdq' }
+        InModuleScope PortableVM { $script:PvmLogPlace = @() }
+        $script:log = Join-Path $TestDrive 'launch.log'
+        if (Test-Path -LiteralPath $script:log) { Remove-Item -LiteralPath $script:log }
+        $script:context = [pscustomobject]@{ Location = (Get-TestLocation); Names = $script:names; Settings = (Get-TestLinuxSetting); LogPath = $script:log; Root = $script:root
+            Step = ''; Clock = [Diagnostics.Stopwatch]::StartNew(); Times = [ordered]@{}; StickDisk = $null }
+    }
+    AfterEach { InModuleScope PortableVM { $script:PvmLogPlace = @() } }
+
+    It 'logs the stick without its device or mount path, and hides both in every later line' {
+        { Invoke-PvmLaunch -Context $script:context } | Should -Throw '*after the checks*'
+        Write-PvmLog -Path $script:log -Message 'An error about /media/user/DATA/a on /dev/sdq'
+        $text = [IO.File]::ReadAllText($script:log)
+        $text | Should -Match 'Stick found: on Linux, ID 5CA1AB1E'
+        $text | Should -Match ([regex]::Escape('An error about <stick>/a on <stick disk>'))
+        $text | Should -Not -Match 'user|sdq'
+    }
+
+    It 'stops a read-only Data part right after the stick is found' {
+        $script:mountJson = Get-TestMountJson -Change @{ options = 'ro' }
+        $script:context.Location = Get-TestLocation
+        Get-TestStop { Invoke-PvmLaunch -Context $script:context } | Should -BeLike 'The stick''s Data part is open read-only on this PC*'
+        Should -Invoke -CommandName Invoke-PvmGetDeviceGuard -ModuleName PortableVM -Times 0 -Exactly
+    }
+
+    It 'stops another stick before its line is logged' {
+        $script:blockJson = Get-TestBlockJson -Disk @{ ptuuid = '5ca1ab1f' }
+        Get-TestStop { Invoke-PvmLaunch -Context $script:context } | Should -BeLike 'This is not the expected USB stick*'
+        Test-Path -LiteralPath $script:log | Should -BeFalse
+    }
+
+    It 'hides the stick folder and the home folder from the start of a run' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'src\PortableVM.psm1'), [ref]$null, [ref]$null)
+        $run = $ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-PortableVM' }, $true).Extent.Text
+        $first = $run.IndexOf('Write-PvmLog')
+        $run.IndexOf("Add-PvmLogPlace -Text `$paths.Root -Name '<stick>'") | Should -BeGreaterThan 0
+        $run.IndexOf("Add-PvmLogPlace -Text `$paths.Root -Name '<stick>'") | Should -BeLessThan $first
+        $run.IndexOf("Add-PvmLogPlace -Text ([Environment]::GetFolderPath('UserProfile')) -Name '<home>'") | Should -BeGreaterThan 0
+        $run.IndexOf("Add-PvmLogPlace -Text ([Environment]::GetFolderPath('UserProfile')) -Name '<home>'") | Should -BeLessThan $first
+    }
+}
+
 Describe 'The log on Linux' {
     BeforeEach {
         $script:log = Join-Path $TestDrive 'linux.log'
@@ -429,14 +488,17 @@ Describe 'Writes on Linux' {
             [IO.File]::WriteAllBytes($script:file, $script:old)
             Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old | Should -BeExactly ''
         } else { Write-PvmFile -Path $script:file -Bytes $script:new | Should -BeExactly '' }
-        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $FilePath -eq '/usr/bin/sync' -and ($ArgumentList -join '|') -ceq "-f|$script:folder" }
+        # A rewrite forces it once more, without the old version, so that it cannot come back.
+        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times $(if ($Replace) { 2 } else { 1 }) -Exactly -ParameterFilter { $FilePath -eq '/usr/bin/sync' -and ($ArgumentList -join '|') -ceq "-f|$script:folder" }
         [IO.File]::ReadAllBytes($script:file) | Should -Be $script:new
         @(Get-ChildItem -LiteralPath $script:folder -Force).Count | Should -Be 1
     }
 
-    It 'keep the old version beside the new one when the folder could not be forced: <Case>' -ForEach @(@{ Case = 'sync fails'; Missing = $false }, @{ Case = 'sync is missing'; Missing = $true }) {
+    It 'keep the old version beside the new one when the folder could not be forced: <Case>' -ForEach @(@{ Case = 'sync fails' }, @{ Case = 'sync is missing' }, @{ Case = 'sync cannot run' }) {
         Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
-        if ($Missing) { Mock -ModuleName PortableVM Invoke-PvmFindProgram { '' } } else { $script:syncExit = 1 }
+        if ($Case -eq 'sync is missing') { Mock -ModuleName PortableVM Invoke-PvmFindProgram { '' } }
+        elseif ($Case -eq 'sync fails') { $script:syncExit = 1 }
+        else { Mock -ModuleName PortableVM Invoke-PvmNative { throw 'Permission denied' } -ParameterFilter { $FilePath -eq '/usr/bin/sync' } }
         [IO.File]::WriteAllBytes($script:file, $script:old)
         $thrown = try { $null = Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old } catch { $_ }
         $thrown.Exception.Data['PvmWrite'] | Should -BeExactly 'Sync'
@@ -444,6 +506,26 @@ Describe 'Writes on Linux' {
         Get-PvmWriteCause -ErrorRecord $thrown -Path $script:file | Should -BeExactly 'the system did not say that it is on the disk'
         [IO.File]::ReadAllBytes("$script:file.pvm-old") | Should -Be $script:old
         Get-PvmLeftoverProblem -Path $script:file | Should -Not -BeNullOrEmpty
+    }
+
+    It 'are done when only the folder without the old version could not be forced' {
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
+        $script:syncs = 0
+        Mock -ModuleName PortableVM Invoke-PvmNative { $script:syncs++; [pscustomobject]@{ ExitCode = [int]($script:syncs -gt 1); Output = '' } } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
+        [IO.File]::WriteAllBytes($script:file, $script:old)
+        Write-PvmFile -Path $script:file -Bytes $script:new -Expected $script:old | Should -BeExactly ''
+        $script:syncs | Should -Be 2
+    }
+
+    It 'take a path without a folder, on every system: Linux <Linux>' -ForEach @(@{ Linux = $true }, @{ Linux = $false }) {
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $Linux }
+        $before = [Environment]::CurrentDirectory
+        try {
+            [Environment]::CurrentDirectory = $script:folder
+            Write-PvmFile -Path 'b.vmdk' -Bytes $script:new | Should -BeExactly ''
+        } finally { [Environment]::CurrentDirectory = $before }
+        [IO.File]::ReadAllBytes((Join-Path $script:folder 'b.vmdk')) | Should -Be $script:new
+        Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times ([int]$Linux) -Exactly -ParameterFilter { ($ArgumentList -join '|') -ceq '-f|.' }
     }
 
     It 'run no program on Windows, nor on another system' {

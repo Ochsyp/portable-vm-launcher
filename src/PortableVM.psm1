@@ -396,8 +396,8 @@ function Test-PvmWindowsHost {
     [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 }
 
-# Return whether this PC runs Linux, which alone has /proc/self beside no Windows. The Linux rules
-# ask this one function, so that tests can take either side of it on any system.
+# Return whether this PC runs Linux: it is not Windows and has /proc/self, which macOS has not. The
+# Linux rules ask this one function, so that tests can take either side of it on any system.
 function Test-PvmLinuxHost {
     [CmdletBinding()]
     [OutputType([bool])]
@@ -896,8 +896,9 @@ function Get-PvmLinuxAnswer {
         throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Names -Values @{ Program = $Program } -Template (
                     'The launcher needs the program {Program}, which this PC does not have. It is part of util-linux. Install it, then start {vm} again. Nothing was started.')))
     }
-    $answer = Invoke-PvmNative -FilePath $path -ArgumentList $ArgumentList -OutputOnly
-    if ($answer.ExitCode -ne 0) {
+    # A program that is there but cannot run throws.
+    try { $answer = Invoke-PvmNative -FilePath $path -ArgumentList $ArgumentList -OutputOnly } catch { $answer = $null }
+    if ($null -eq $answer -or $answer.ExitCode -ne 0) {
         throw (Get-PvmStopException -Message "The program $Program failed, so the launcher cannot tell which disk is the USB stick. The launcher needs it from util-linux 2.38 or newer. Nothing was started.")
     }
     $read = $null
@@ -1714,13 +1715,16 @@ function Switch-PvmFile {
 
 # On Linux, force the folder $Folder onto the disk, with the names a safe write changed in it, since
 # a new or renamed name can otherwise be lost with the power although the file's bytes are there.
-# Throws the refusal 'Sync' when the system does not confirm it. Elsewhere it does nothing.
+# Throws the refusal 'Sync' when the system does not confirm it. An empty folder is the current one.
+# Elsewhere it does nothing.
 function Sync-PvmFolder {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Folder)
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Folder)
     if (-not (Test-PvmLinuxHost)) { return }
+    if (-not $Folder) { $Folder = '.' }
     $sync = Invoke-PvmFindProgram -Name 'sync'
-    $done = $sync -and (Invoke-PvmNative -FilePath $sync -ArgumentList '-f', $Folder).ExitCode -eq 0
+    # A program that is there but cannot run throws.
+    $done = try { $sync -and (Invoke-PvmNative -FilePath $sync -ArgumentList '-f', $Folder).ExitCode -eq 0 } catch { $false }
     if (-not $done) { throw (Get-PvmWriteException -Code 'Sync' -Message 'The system did not say that the new version is on the disk.' -Detail 'sync -f is missing or failed.') }
 }
 
@@ -1804,6 +1808,9 @@ function Write-PvmFile {
     for ($try = 1; $true; $try++) {
         try {
             Remove-PvmWriteCopy -Path $copies.Old
+            # Without this the old version could come back with the power. Both versions are whole,
+            # so a folder that cannot be forced now stops nothing.
+            try { Sync-PvmFolder -Folder ([IO.Path]::GetDirectoryName($Path)) } catch { Write-Verbose 'The folder without the old version could not be forced onto the disk.' }
             return ''
         } catch {
             if ($try -ge 3) { return $copies.Old }
@@ -4718,9 +4725,13 @@ function Invoke-PortableVM {
         return [pscustomobject]@{ ExitCode = 1; Message = $message; Icon = 'Error'; Caption = 'Portable VM' }
     }
     $script:PvmLogProblem = ''
-    # The stick folder's path names the user on Linux, so the log has a name in its place there.
+    # The stick folder's and the home folder's paths name the user on Linux, so the log has names in
+    # their place there.
     $script:PvmLogPlace = @()
-    if (-not (Test-PvmWindowsHost)) { Add-PvmLogPlace -Text $paths.Root -Name '<stick>' }
+    if (-not (Test-PvmWindowsHost)) {
+        Add-PvmLogPlace -Text $paths.Root -Name '<stick>'
+        Add-PvmLogPlace -Text ([Environment]::GetFolderPath('UserProfile')) -Name '<home>'
+    }
     $runText = if ($DryRun) { ' (dry run)' } else { '' }
     $lock = $null
     $owned = $false
