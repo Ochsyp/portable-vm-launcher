@@ -262,7 +262,7 @@ Describe 'The stick on Linux' {
             Get-TestStop { Get-PvmStickDevice -Location (Get-TestLocation) -Names $script:names } | Should -BeLike 'The launcher runs from a folder that is not on a partition of a disk*'
         }
 
-        It 'stops when lsblk gives the partition no device number: <Case>' -ForEach @(@{ Case = 'null on both sides'; Value = '' }, @{ Case = 'missing'; Value = 'x' }) {
+        It 'stops when lsblk gives the partition no device number: <Case>' -ForEach @(@{ Case = 'null on both sides' }, @{ Case = 'missing' }) {
             $json = $script:blockJson | ConvertFrom-Json
             $partition = $json.blockdevices[1].children[2]
             if ($Case -eq 'missing') { $partition.PSObject.Properties.Remove('maj:min') } else {
@@ -622,6 +622,7 @@ Describe 'Writes on Linux' {
         It 'never say that a disk file is pointed away when <Case>: quiet <Quiet>' -ForEach @(
             foreach ($quiet in $false, $true) {
                 @{ Case = 'it is gone with the stick'; Quiet = $quiet }
+                @{ Case = 'it went with the stick after the change'; Quiet = $quiet }
                 @{ Case = 'another program changed it'; Quiet = $quiet }
             }
         ) {
@@ -630,8 +631,13 @@ Describe 'Writes on Linux' {
             $context = [pscustomobject]@{ LogPath = $log; Names = $script:names }
             # The write of the disk file itself, after its two copies.
             $script:gone = $Case -eq 'it is gone with the stick'
+            $script:late = $Case -eq 'it went with the stick after the change'
             Mock -ModuleName PortableVM Invoke-PvmNative {
                 $script:syncs++
+                if ($script:late) {
+                    if ($script:syncs -eq 6) { [IO.File]::Delete($script:file) }
+                    return [pscustomobject]@{ ExitCode = [int]($script:syncs -eq 6); Output = '' }
+                }
                 if ($script:syncs -eq 5) { if ($script:gone) { [IO.File]::Delete($script:file) } else { [IO.File]::WriteAllText($script:file, 'other') } }
                 [pscustomobject]@{ ExitCode = 0; Output = '' }
             } -ParameterFilter { $FilePath -eq '/usr/bin/sync' }
