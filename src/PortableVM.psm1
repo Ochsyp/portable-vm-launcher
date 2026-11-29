@@ -4433,10 +4433,15 @@ function Invoke-PvmDisarm {
     )
     $log = $Context.LogPath
     try {
+        # Before the copies' paths, which cannot be made when the whole drive is gone.
+        if (-not [IO.File]::Exists($Disk)) { throw (Get-PvmStopException -Message 'it is missing') }
         $change = Get-PvmDisarmChange -Path $Disk -BackupPath (Get-PvmBackupPath @Copies -Suffix '.orig') -PreviousPath (Get-PvmBackupPath @Copies -Suffix '.previous.orig')
         if ($null -ne $change) {
             Save-PvmFileChange -Change $change -LogPath $log
             Write-PvmLog -Path $log -Message "$([IO.Path]::GetFileName($Disk)): pointed away from the stick"
+        } elseif (Test-PvmDescriptorArmed -Path $Disk) {
+            # There is nothing to change for a disarmed file only, and this one was gone just then.
+            throw (Get-PvmStopException -Message 'it was missing for a moment')
         } elseif (-not [IO.File]::Exists($Disk)) { throw (Get-PvmStopException -Message 'it is missing') }
         $true
     } catch {
@@ -4461,10 +4466,12 @@ function Invoke-PvmDisarm {
             Write-PvmLog -Path $log -Message "Note: $name could not be pointed away from the stick: $cause"
             return $false
         }
-        if (-not [IO.File]::Exists($Disk)) {
-            $message = Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template (
-                '{VM} has ended, but {Name} is missing, so the launcher could not point it away from the stick. ' +
-                'If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.')
+        if ($cause -ceq 'it is missing' -or -not [IO.File]::Exists($Disk)) {
+            $message = Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template '{VM} has ended, but {Name} is missing, so the launcher could not point it away from the stick.'
+            # A swap that was cut off left the file under another name, and its step says so.
+            $leftover = try { Get-PvmLeftoverProblem -Path $Disk } catch { $null }
+            if ($leftover) { throw (Get-PvmStopException -Message "$message`n`n$leftover") }
+            $message += ' If the stick was pulled out, the file on it may still name the stick''s disk; the next start through the launcher sets that right.'
             if ($cause -cne 'it is missing') { $message += "`n`n$cause" }
             throw (Get-PvmStopException -Message $message)
         }
@@ -4498,7 +4505,7 @@ function Get-PvmStillArmedText {
     )
     $template = if ([IO.File]::Exists($Disk)) { "{Name} names the stick's disk now. Start {vm} only through the launcher, whose next start sets that right." }
     else {
-        '{Name} is missing, so the launcher could not point it away from the stick. If the stick was pulled out, the file on it may still name the stick''s disk. ' +
+        '{Name} is missing now. If the stick was pulled out, the file on it may still name the stick''s disk. ' +
         'Start {vm} only through the launcher, whose next start sets that right.'
     }
     Format-PvmMessage -Names $Context.Names -Values @{ Name = [IO.Path]::GetFileName($Disk) } -Template $template
