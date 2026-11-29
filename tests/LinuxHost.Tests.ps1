@@ -665,6 +665,22 @@ Describe 'Writes on Linux' {
                 Should -BeLike '*; check the file against its copies below LauncherData\backups. Nothing was started.'
         }
 
+        It 'keep the copy of the version before only while the file holds the new version: new <New>' -ForEach @(@{ New = $true }, @{ New = $false }) {
+            [IO.File]::WriteAllBytes($script:file, $script:old)
+            [IO.File]::WriteAllText("$script:file.previous.orig", 'before')
+            $script:keepsNew = $New
+            Mock -ModuleName PortableVM Write-PvmFile { [IO.File]::WriteAllBytes($Path, $Bytes); '' }
+            Mock -ModuleName PortableVM Write-PvmFile {
+                if ($script:keepsNew) { [IO.File]::WriteAllBytes($Path, $Bytes) }
+                throw (& (Get-Module PortableVM) { Get-PvmWriteException -Code 'SyncAfter' -Message 'x' -Detail 'y' })
+            } -ParameterFilter { $Path -eq $script:file }
+            $change = [pscustomobject]@{ Path = $script:file; Old = $script:old; New = $script:new; FirstBackup = "$script:file.orig"; PreviousBackup = "$script:file.previous.orig"; Disarm = $false; Action = 'x' }
+            Get-TestStop { Save-PvmFileChange -Change $change -LogPath (Join-Path $script:folder 'l.log') } | Should -BeLike 'The launcher could not rewrite *Nothing was started.'
+            $copy = [IO.File]::ReadAllBytes("$script:file.previous.orig")
+            if ($New) { [Convert]::ToBase64String($copy) | Should -BeExactly ([Convert]::ToBase64String($script:old)) }
+            else { [Text.Encoding]::ASCII.GetString($copy) | Should -BeExactly 'before' }
+        }
+
         It 'say after a disarm that the file is pointed away, with its cause, when it is: quiet <Quiet>' -ForEach @(@{ Quiet = $false }, @{ Quiet = $true }) {
             $text = "createType=`"fullDevice`"`nRW 9 FLAT `"/dev/sdq`" 0`n"
             [IO.File]::WriteAllText($script:file, $text)

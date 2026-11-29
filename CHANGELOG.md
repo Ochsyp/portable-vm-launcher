@@ -321,6 +321,22 @@ All notable changes to this project are listed here. The format follows
     what it is, in the place of "names the stick's disk until the next start".
   - The log's line "pointed at the stick again after the VM ended" no longer says that the launcher
     pointed it away once more; that line follows when it did.
+- Two rare cases around the VM's disk file (request r39):
+  - A disk line that the launcher cannot read beside one it points away, as when another program
+    added it while the VM ran: the run ends with exit code 1 and "The VM has ended, but the launcher
+    could not point stick.vmdk away from the stick, so it may still name the stick's disk. Start the
+    VM only through the launcher.", then "stick.vmdk holds a disk line that the launcher cannot
+    read."; after a failed start or a VM that did not start, "stick.vmdk may name the stick's disk
+    now. Start the VM only through the launcher." It counted as pointed away before, which the log
+    said too. VirtualBox's first try logs "Note: stick.vmdk could not be pointed away from the
+    stick: it holds a disk line that the launcher cannot read". The lines it can read are pointed
+    away as before.
+  - A write whose old version could not be removed in three tries, but went by itself then: the
+    start or the end goes on, with "Note: the old version of stick.vmdk could not be removed at
+    first, but is gone now" in the log (d260, "Go on, with a note in the log"), when nothing is left
+    beside the file and it holds exactly what was written. It stopped before with "The launcher
+    could not remove ... after it rewrote ... Check both, then start again.", and put back a copy
+    one version too old. On Linux, where a stop stays, that copy is kept too.
 - The history scan accepts one made-up test value (d242): the USB disk name of a fictitious
   `Test_Stick` under `/dev/disk/by-id`, kind `disk-by-id`, in the ten versions of
   `tests/PortableVM.Tests.ps1` on main that hold it, through ten `PRIVACY_HISTORY_ACCEPT` records

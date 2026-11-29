@@ -266,6 +266,7 @@ function Get-CompareKind {
         '^Note: an earlier run of the launcher ended without releasing its lock' { return 'note: lock taken over' }
         '^Note: the launcher could not release its lock' { return 'note: lock not released' }
         '^Note: Memory Integrity ' { return 'note: Memory Integrity' }
+        '^Note: the old version of .+ could not be removed at first, but is gone now$' { return 'note: an old version of a file went late' }
         '^Note: .* could not be (removed|put back)' { return 'note: a copy of a rewrite could not be removed or put back' }
         '^Asking for administrator rights$' { return 'asking for administrator rights' }
         '^Waiting up to 30 s for ' { return 'waiting for VBoxSVC' }
