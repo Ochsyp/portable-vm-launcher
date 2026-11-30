@@ -640,10 +640,24 @@ Describe 'A PC that is too small, on Linux' {
         Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox $Tag) | Should -BeLike 'This PC has too little memory for the VM: it would get 16384 MB of 11776 MB*'
     }
 
-    It 'stops nothing on Windows, whatever the numbers' {
+    It 'stops on Windows only at numbers that it reads: <Case>' -ForEach @(
+        @{ Case = 'too large'; Tag = '<Memory RAMSize="16384"/>'; Error = $false; Stops = $true }
+        @{ Case = 'fits'; Tag = '<Memory RAMSize="4096"/>'; Error = $false; Stops = $false }
+        @{ Case = 'no memory'; Tag = ''; Error = $false; Stops = $false }
+        @{ Case = 'a setting that changes it'; Tag = '<Memory RAMSize="16384"/><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="1"/></ExtraData>'; Error = $false; Stops = $false }
+        @{ Case = 'no size of the PC'; Tag = '<Memory RAMSize="16384"/>'; Error = $true; Stops = $false }
+    ) {
         Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
-        Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'not asked' }
-        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '') | Should -BeNullOrEmpty
+        if ($Error) { Mock -ModuleName PortableVM Invoke-PvmGetHostSize { throw 'no' } }
+        $text = Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox $Tag)
+        if ($Stops) { $text | Should -BeLike 'This PC has too little memory for the VM: it would get 16384 MB of 11776 MB*' } else { $text | Should -BeNullOrEmpty }
+    }
+
+    It 'takes no memory from VirtualBox.xml for a .vbox that is gone or empty' {
+        $registry = [Text.Encoding]::UTF8.GetBytes('<VirtualBox><Memory RAMSize="5"/></VirtualBox>')
+        foreach ($vbox in $null, [byte[]]@()) {
+            Get-PvmSmallPcStop -Context $script:context -Vbox $vbox -Registry $registry | Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
+        }
     }
 }
 
@@ -739,6 +753,52 @@ Describe 'A VirtualBox start on Linux' {
         [IO.File]::WriteAllText($script:vbox, '<VirtualBox><Machine><Snapshot/><Hardware><CPU count="2"/><Memory RAMSize="16384"/></Hardware></Machine></VirtualBox>')
         $script:context.Settings = @{ VmSizing = 'Auto'; VmMaxCpus = 8; VmMaxMemoryGB = 16; VirtualBoxVbox = 'VirtualBox\a.vbox'; VirtualBoxHome = 'VirtualBox' }
         Get-TestStop $script:run | Should -BeLike 'This PC has too little memory for the VM: it would get 16384 MB*'
+    }
+
+    It 'stops a saved state that is too large before it asks, and names it: <Case>' -ForEach @(
+        @{ Case = 'too large'; File = 12288; Expect = 'This PC has too little memory for the VM: it would get 12288 MB of 11776 MB, and the PC must keep at least 2048 MB. The VM has a saved state, which needs the memory it was saved with; resume it on a PC with more memory. Nothing was started.' }
+        @{ Case = 'cannot be read'; File = 0; Expect = 'The launcher cannot read from the .vbox how much memory the VM gets, so it cannot tell whether it fits this PC. Nothing was started.' }
+    ) {
+        $script:context.VirtualBoxState.State = 'Saved'
+        $script:context.Settings['SavedStatePolicy'] = 'Ask'
+        [IO.File]::WriteAllText($script:vbox, "<VirtualBox><Machine><Hardware><CPU count=`"2`"/><Memory RAMSize=`"$File`"/></Hardware></Machine></VirtualBox>")
+        $script:asked = $false
+        Mock -ModuleName PortableVM Confirm-PvmResume { $script:asked = $true }
+        Get-TestStop $script:run | Should -BeExactly $Expect
+        $script:asked | Should -BeFalse
+        $script:order | Should -BeNullOrEmpty
+    }
+
+    It 'needs nothing in VirtualBox.xml, but stops when it cannot be read: <State>' -ForEach @(@{ State = 'Saved' }, @{ State = 'NotSaved' }) {
+        $script:context.VirtualBoxState.State = $State
+        $script:context.Settings['SavedStatePolicy'] = 'Ask'
+        Mock -ModuleName PortableVM Confirm-PvmResume {}
+        $xml = Join-Path $script:folder 'VirtualBox/VirtualBox.xml'
+        [IO.File]::WriteAllText($xml, '')
+        & $script:run | Should -BeExactly 'Started'
+        $script:order = @()
+        [IO.File]::WriteAllText($xml, '<VirtualBox/>')
+        # Another program holds it for the first look only.
+        $script:hold = [IO.File]::Open($xml, 'Open', 'ReadWrite', 'None')
+        Mock -ModuleName PortableVM Confirm-PvmResume { $script:hold.Dispose() }
+        try { { & $script:run } | Should -Throw } finally { $script:hold.Dispose() }
+        $script:order | Should -BeNullOrEmpty
+    }
+
+    It 'asks for a saved state that fits, and checks it once' {
+        $script:context.VirtualBoxState.State = 'Saved'
+        $script:context.Settings['SavedStatePolicy'] = 'Ask'
+        $script:asked = $false
+        Mock -ModuleName PortableVM Confirm-PvmResume { $script:asked = $true }
+        & $script:run | Should -BeExactly 'Started'
+        $script:asked | Should -BeTrue
+        Should -Invoke -CommandName Invoke-PvmGetHostSize -ModuleName PortableVM -Times 1 -Exactly
+    }
+
+    It 'names why the size stays' {
+        [IO.File]::WriteAllText($script:vbox, '<VirtualBox><Machine><Snapshot/><Hardware><CPU count="2"/><Memory RAMSize="16384"/></Hardware></Machine></VirtualBox>')
+        $script:context.Settings = @{ VmSizing = 'Auto'; VmMaxCpus = 8; VmMaxMemoryGB = 16; VirtualBoxVbox = 'VirtualBox\a.vbox'; VirtualBoxHome = 'VirtualBox' }
+        Get-TestStop $script:run | Should -BeExactly 'This PC has too little memory for the VM: it would get 16384 MB of 11776 MB, and the PC must keep at least 2048 MB. The launcher left the VM''s size as it is, because the .vbox holds snapshots, whose hardware the launcher leaves as it is. Nothing was started.'
     }
 
     It 'logs the stops of a dry run and carries on' {
