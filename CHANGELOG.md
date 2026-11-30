@@ -245,7 +245,7 @@ All notable changes to this project are listed here. The format follows
   of Windows' check of the signature. VMware is not used there. A background service counts as the
   user's own by its user, since it has a session of its own there, and a process that has ended does
   not count; `VBoxSDL` can run a VM too, and one started by its name may be the launcher's. The VM's
-  size comes from `/proc`. Linux-only stops, each before any file is written: other users' processes
+  size comes from `/proc`. Stops on Linux, each before any file is written: other users' processes
   are hidden; a PC that would keep less than 2 GB, or whose size, or the VM's memory, cannot be
   read, or that a setting `VBoxInternal/RamSize` changes; a program of VirtualBox that is missing;
   VirtualBox's kernel driver that is not loaded. A start that VirtualBox refuses because another
