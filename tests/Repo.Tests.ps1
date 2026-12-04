@@ -217,6 +217,32 @@ Describe 'Launcher sources' {
         $lines[-1] | Should -BeExactly 'start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0Launcher\Start-PortableVM.ps1"'
     }
 
+    It 'include Start VM.desktop beside Start VM.cmd, which starts the same script on Linux from the folder it is in' {
+        $path = Join-Path $script:repoRoot 'Start VM.desktop'
+        $bytes = [IO.File]::ReadAllBytes($path)
+        # The desktop entry format wants LF and plain text.
+        @($bytes | Where-Object { $_ -eq 13 -or $_ -gt 126 }).Count | Should -Be 0
+        $lines = [Text.Encoding]::ASCII.GetString($bytes).TrimEnd("`n") -split "`n"
+        $lines[0] | Should -BeExactly '[Desktop Entry]'
+        $lines | Should -Contain 'Type=Application'
+        $lines | Should -Contain 'Name=Start VM'
+        $lines | Should -Contain 'Terminal=false'
+        # %k is the entry's own path; %% is a percent sign, so sh gets ${1%/*}, the entry's folder.
+        $lines | Should -Contain 'Exec=sh -c ''exec pwsh -NoProfile -File "${1%%/*}/Launcher/Start-PortableVM.ps1"'' sh %k'
+        @($lines | Where-Object { $_ -like 'Exec=*' }).Count | Should -Be 1
+    }
+
+    It 'leave the script on Linux before its administrator-rights block, and run the launcher there the same way' {
+        $statements = @((Get-SourceAst -Path $script:launcher).EndBlock.Statements)
+        $texts = @($statements | ForEach-Object { $_.Extent.Text })
+        $linux = @(0..($texts.Count - 1) | Where-Object { $texts[$_] -ceq 'if (-not $script:OnWindows) { exit (Invoke-Start) }' })
+        $identity = @(0..($texts.Count - 1) | Where-Object { $texts[$_] -clike '$identity = *' })
+        $linux.Count | Should -Be 1
+        $linux[0] | Should -BeLessThan $identity[0]
+        $texts[-1] | Should -BeExactly 'exit (Invoke-Start)'
+        $texts | Should -Contain '$script:OnWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT'
+    }
+
     It 'give every function a comment on the line above it' {
         $missing = foreach ($path in $script:sources) {
             $lines = [IO.File]::ReadAllLines($path)
@@ -437,7 +463,7 @@ Describe 'Static guards' {
             $name = if ($parent) { $parent.Name } else { '' }
             $counts[$name] = 1 + [int]$counts[$name]
         }
-        $expected = @{ 'Invoke-PvmStopUnlessDryRun' = 1; 'Confirm-PvmResume' = 1; 'Confirm-PvmLeftoverFix' = 1; 'Invoke-PvmVMware' = 4; 'Invoke-PvmVirtualBox' = 2; 'Invoke-PortableVM' = 4 }
+        $expected = @{ 'Invoke-PvmStopUnlessDryRun' = 1; 'Confirm-PvmResume' = 1; 'Confirm-PvmLeftoverFix' = 1; 'Invoke-PvmVMware' = 4; 'Invoke-PvmVirtualBox' = 3; 'Invoke-PortableVM' = 4; 'Grant-PvmDiskAccess' = 1 }
         @($counts.Keys | Sort-Object | ForEach-Object { "$_=$($counts[$_])" }) | Should -BeExactly @($expected.Keys | Sort-Object | ForEach-Object { "$_=$($expected[$_])" })
     }
 

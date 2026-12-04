@@ -627,9 +627,15 @@ Describe 'A PC that is too small, on Linux' {
         else { $text | Should -BeNullOrEmpty }
     }
 
-    It 'stops when VirtualBox.xml cannot be read, and needs none' {
-        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) | Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
+    It 'stops when VirtualBox.xml cannot be read, names it, and needs none' {
+        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) |
+            Should -BeExactly 'The launcher cannot read VirtualBox''s VM list for Linux (VirtualBox.xml), so it cannot tell whether a setting in it gives the VM another size than the .vbox says. Nothing was started.'
         Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') | Should -BeNullOrEmpty
+    }
+
+    It 'names the .vbox when that is what cannot be read, also beside a VirtualBox.xml that can' {
+        Get-PvmSmallPcStop -Context $script:context -Vbox ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox/>')) |
+            Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
     }
 
     It 'reads the VM''s memory as VirtualBox does: <Tag>' -ForEach @(
@@ -686,9 +692,11 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Get-PvmDescriptorChange { [pscustomobject]@{ Path = $Path } }
         Mock -ModuleName PortableVM Save-PvmFileChange { $script:order += 'write' }
         Mock -ModuleName PortableVM Watch-PvmVm { $script:order += 'watch' }
-        # The record of VirtualBox's version is written after the start (VirtualBoxFiles.Tests.ps1).
+        # The record of VirtualBox's version is written before the writes (VirtualBoxFiles.Tests.ps1).
         Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock -ModuleName PortableVM Invoke-PvmDisarmAfterStop { $script:order += 'disarm'; $true }
+        # This user may open the stick's disk (LinuxStart.Tests.ps1 tests the password step).
+        Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $true }
         $script:started = @{ ExitCode = 0; Output = 'ok' }
         Mock -ModuleName PortableVM Invoke-PvmNative {
             $script:program = $FilePath
@@ -715,6 +723,37 @@ Describe 'A VirtualBox start on Linux' {
         & $script:run | Should -BeExactly 'Started'
         $script:program | Should -BeExactly '/usr/lib/virtualbox/VBoxManage'
         $script:order | Should -BeExactly @('write', 'start', 'watch')
+    }
+
+    It 'asks for the password after every check and before the record and any write, and stops before them when it is not given: exit <Exit>' -ForEach @(@{ Exit = 0 }, @{ Exit = 126 }) {
+        $script:access = $false
+        $script:pkexecExit = $Exit
+        Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $script:access }
+        Mock -ModuleName PortableVM Invoke-PvmFindProgram { "/usr/bin/$Name" }
+        Mock -ModuleName PortableVM Get-PvmEffectiveUserId { '1000' }
+        Mock -ModuleName PortableVM Invoke-PvmNative {
+            $script:order += 'password'
+            $script:access = $script:pkexecExit -eq 0
+            [pscustomobject]@{ ExitCode = $script:pkexecExit; Output = '' }
+        } -ParameterFilter { $FilePath -ceq '/usr/bin/pkexec' }
+        $record = [IO.Path]::Combine($script:folder, 'LauncherData', 'state', 'virtualbox.txt')
+        Mock -ModuleName PortableVM Write-PvmVirtualBoxRecord { $script:order += 'record' }
+        if ($Exit -eq 0) {
+            & $script:run | Should -BeExactly 'Started'
+            $script:order | Should -BeExactly @('password', 'record', 'write', 'start', 'watch')
+        } else {
+            Get-TestStop $script:run | Should -BeExactly 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.'
+            $script:order | Should -BeExactly @('password')
+            $record | Should -Not -Exist
+        }
+    }
+
+    It 'asks no password in a dry run, and says that a start would' {
+        Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $false }
+        Mock -ModuleName PortableVM Invoke-PvmNative { throw 'not in a dry run' } -ParameterFilter { $FilePath -ceq '/usr/bin/pkexec' }
+        $script:context.DryRun = $true
+        & $script:run | Should -BeExactly 'DryRun'
+        [IO.File]::ReadAllText($script:log) | Should -Match 'DRY RUN - would ask for the administrator password, for access to the stick''s disk'
     }
 
     It 'stops by a setting in Linux''s VirtualBox.xml as the start would leave it' {
@@ -821,6 +860,14 @@ Describe 'A VirtualBox start on Linux' {
         $script:context.WouldStop | Should -BeLike '*kernel driver is not loaded*'
     }
 
+    It 'logs the stop of a dry run with an empty .vbox, and ends as a dry run' {
+        $script:context.DryRun = $true
+        [IO.File]::WriteAllText($script:vbox, '')
+        & $script:run | Should -BeExactly 'DryRun'
+        $script:context.WouldStop | Should -Not -BeNullOrEmpty
+        $script:order | Should -Not -Contain 'start'
+    }
+
     It 'says of the background service that it is this user''s' {
         Mock -ModuleName PortableVM Invoke-PvmTestProcess { $true }
         Mock -ModuleName PortableVM Wait-PvmProcessExit {}
@@ -884,6 +931,19 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Get-PvmUserName { $script:user }
         Write-PvmLog -Path $script:log -Message $Text
         [IO.File]::ReadAllText($script:log) | Should -Match ([regex]::Escape("  $Shown"))
+    }
+
+    It 'keeps VirtualBox''s state <Word> in the log for a user of that name' -ForEach @(
+        @{ Word = 'poweroff' }, @{ Word = 'running' }, @{ Word = 'aborted-saved' }, @{ Word = 'gurumeditation' }, @{ Word = 'saved' }
+    ) {
+        InModuleScope PortableVM { $script:PvmLogPlace = @() }
+        $script:user = $Word
+        Mock -ModuleName PortableVM Get-PvmUserName { $script:user }
+        Write-PvmLog -Path $script:log -Message "VirtualBox VM state: `"$Word`""
+        Write-PvmLog -Path $script:log -Message "VMState=`"$Word`" /x/$Word/y"
+        $text = [IO.File]::ReadAllText($script:log)
+        $text | Should -Match ([regex]::Escape("  VirtualBox VM state: `"$Word`""))
+        $text | Should -Match ([regex]::Escape("  VMState=`"$Word`" /x/<user>/y"))
     }
 
     It 'keeps every kind of line that the stick-check tool knows, whatever the user''s name is' {
@@ -968,6 +1028,15 @@ Describe 'The running Linux' -Tag 'LinuxOnly' {
     It 'has files and devices that can be asked for' {
         Invoke-PvmTestFile -Path '/dev/null' | Should -BeTrue
         Invoke-PvmTestFile -Path '/dev/none-of-that-name' | Should -BeFalse
+    }
+
+    It 'tells its own user, who is not root, and which devices that user may open' {
+        $uid = Get-PvmEffectiveUserId
+        $uid | Should -Match '\A[1-9][0-9]*\z'
+        $uid | Should -BeExactly ((& id -u) | Out-String).Trim()
+        Invoke-PvmTestDeviceAccess -Path '/dev/null' | Should -BeTrue
+        # The kernel's memory is root's alone.
+        Invoke-PvmTestDeviceAccess -Path '/dev/mem' | Should -BeFalse
     }
 
     It 'shows who may change a program: root''s folder and the user''s own' {

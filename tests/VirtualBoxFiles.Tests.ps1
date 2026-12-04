@@ -288,6 +288,15 @@ Describe 'The VM list''s entry for the VM' {
         if ($Stops) { $text | Should -BeExactly $script:another } else { $text | Should -BeExactly '' }
     }
 
+    It 'stops on Linux at a list of its own that is not UTF-8, and leaves it to the start on Windows: <System>' -ForEach @(@{ System = 'Linux'; Stops = $true }, @{ System = 'Windows'; Stops = $false }) {
+        Set-TestSystem $System
+        $script:context.Settings['VirtualBoxHome'] = 'VirtualBox\'
+        $bytes = [byte[]](Get-TestUtf8 (Get-TestList @(, @($script:uuid, "$script:media/PVM/VirtualBox/Test VM/Test VM.vbox")) -System 'linux')) + [byte[]](0xC3, 0x28)
+        $text = Get-PvmVmListStop -Context $script:context -Bytes $bytes
+        if ($Stops) { $text | Should -BeExactly 'VirtualBox''s VM list for Linux (VirtualBox.xml in VirtualBox-linux) is not UTF-8 text, as VirtualBox writes it, so the launcher cannot tell whether it names the VM. Nothing was started.' }
+        else { $text | Should -BeExactly '' }
+    }
+
     It 'compares a stick folder at a drive root' {
         Set-TestSystem Windows
         $script:context.Location.Path = 'E:\'
@@ -477,11 +486,22 @@ Describe 'The main version of VirtualBox' {
             [IO.File]::ReadAllText($script:record) | Should -BeExactly "$Word`n"
         }
 
-        It 'logs a write that fails, and goes on' {
+        It 'stops at a write that fails, since the start comes after it: <Case>' -ForEach @(
+            @{ Case = 'a refused write'; Code = 'ReadOnly'; Cause = 'it is read-only' }
+            @{ Case = 'a cut-off write'; Code = 'Leftover'; Cause = 'an earlier write of it did not finish' }
+        ) {
             Set-TestSystem Windows
-            Mock -ModuleName PortableVM Write-PvmFile { throw 'the disk is full' }
-            { Write-PvmVirtualBoxRecord -Context $script:context -Version '7.2' } | Should -Not -Throw
-            [IO.File]::ReadAllText($script:log) | Should -Match 'Could not record which VirtualBox started the VM: the disk is full'
+            $script:code = $Code
+            Mock -ModuleName PortableVM Write-PvmFile { $failure = [IO.IOException]::new('no write'); $failure.Data['PvmWrite'] = $script:code; throw $failure }
+            Get-TestStop { Write-PvmVirtualBoxRecord -Context $script:context -Version '7.2' } |
+                Should -BeExactly "The launcher could not record that this PC starts the VM, in LauncherData\state\virtualbox.txt, because $Cause. Without it, the other system could later try to resume a state it cannot. Nothing was started."
+        }
+
+        It 'stops at any other failure of the write, and names its cause' {
+            Set-TestSystem Linux
+            $null = New-Item -ItemType File -Path (Split-Path $script:record) -Force
+            Get-TestStop { Write-PvmVirtualBoxRecord -Context $script:context -Version '7.2' } |
+                Should -BeLike 'The launcher could not record that this PC starts the VM, in LauncherData\state\virtualbox.txt, because *. Without it, the other system could later try to resume a state it cannot. Nothing was started.'
         }
     }
 
@@ -666,7 +686,7 @@ Describe 'A VirtualBox start with the shared files' {
                 VirtualBoxState = [pscustomobject]@{ State = 'NotSaved' }; Step = ''; Clock = [Diagnostics.Stopwatch]::StartNew(); Times = [ordered]@{}
             }
         }
-        $script:run = { Invoke-PvmVirtualBox -Context $script:context -VirtualBoxDir '/usr/lib/virtualbox' -Drive 'x' -Decision ([pscustomobject]@{ Stops = @() }) -Snapshot ([pscustomobject]@{ VirtualBoxSigned = $true }) }
+        $script:run = { Invoke-PvmVirtualBox -Context $script:context -VirtualBoxDir '/usr/lib/virtualbox' -Drive '/dev/sdq' -Decision ([pscustomobject]@{ Stops = @() }) -Snapshot ([pscustomobject]@{ VirtualBoxSigned = $true }) }
     }
 
     Context 'on Windows' {
@@ -675,23 +695,49 @@ Describe 'A VirtualBox start with the shared files' {
             [IO.File]::WriteAllText($script:windowsList, (Get-TestList @(, @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox'))))
         }
 
-        It 'starts as before, and records the version after the start' {
+        It 'records the version before any write, and starts as before' {
+            Mock -ModuleName PortableVM Save-PvmFileChange { $script:order += "write, record $([IO.File]::Exists($script:record))"; $script:changes += $Change }
             & $script:run | Should -BeExactly 'Started'
-            $script:order | Should -BeExactly @('write', 'start', 'watch')
+            $script:order | Should -BeExactly @('write, record True', 'start', 'watch')
             [IO.File]::ReadAllText($script:record) | Should -BeExactly "windows 7.2`n"
+            # VirtualBox is asked for its version once, and the log names it.
+            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq '--version' }
+            [IO.File]::ReadAllText($script:log) | Should -Match 'Started with VirtualBox 7\.2\.22r175245'
             Should -Invoke -CommandName Invoke-PvmSetEnvironment -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $Name -eq 'VBOX_USER_HOME' -and $Value -eq (Join-PvmStickPath -Root $script:folder -Path 'VirtualBox') }
             Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly -ParameterFilter { $ArgumentList[0] -eq 'registervm' }
             Should -Invoke -CommandName Invoke-PvmGetNetworkAdapterName -ModuleName PortableVM -Times 0 -Exactly
         }
 
-        It 'records nothing in a dry run, or at a stop' {
+        It 'records nothing in a dry run, or at a stop before the writes' {
             $script:context.DryRun = $true
             & $script:run | Should -BeExactly 'DryRun'
             $script:record | Should -Not -Exist
             $script:context = New-TestContext -System 'Windows' -Path 'E:\PVM'
-            Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 1; Output = 'no' } } -ParameterFilter { $ArgumentList[0] -eq 'startvm' }
+            [IO.File]::WriteAllText($script:vbox, (Get-TestVbox -Adapters '<Adapter slot="0" enabled="true"><BridgedInterface name="Other NIC"/></Adapter>'))
             $null = Get-TestStop $script:run
             $script:record | Should -Not -Exist
+        }
+
+        It 'keeps the record when the start fails after it, and points the disk file away' {
+            Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 1; Output = 'no' } } -ParameterFilter { $ArgumentList[0] -eq 'startvm' }
+            Get-TestStop $script:run | Should -BeLike 'VirtualBox could not start the VM:*'
+            $script:order | Should -BeExactly @('write', 'disarm')
+            [IO.File]::ReadAllText($script:record) | Should -BeExactly "windows 7.2`n"
+        }
+
+        It 'stops before any write when the record cannot be written' {
+            $null = New-Item -ItemType File -Path (Split-Path $script:record) -Force
+            Get-TestStop $script:run | Should -BeLike 'The launcher could not record that this PC starts the VM, in LauncherData\state\virtualbox.txt, because *'
+            $script:order | Should -BeNullOrEmpty
+        }
+
+        It 'starts with no version when VBoxManage cannot run for it: <Case>' -ForEach @(@{ Case = 'it throws'; Throws = $true }, @{ Case = 'it fails'; Throws = $false }) {
+            $script:throws = $Throws
+            Mock -ModuleName PortableVM Invoke-PvmNative { if ($script:throws) { throw 'cannot run' } [pscustomobject]@{ ExitCode = 1; Output = 'no' } } -ParameterFilter { $ArgumentList[0] -eq '--version' }
+            & $script:run | Should -BeExactly 'Started'
+            [IO.File]::ReadAllText($script:record) | Should -BeExactly "windows`n"
+            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq '--version' }
+            [IO.File]::ReadAllText($script:log) | Should -Match '(?m)Started with VirtualBox\r?$'
         }
 
         It 'does not ask VirtualBox for its version when it may not run it' {
@@ -768,6 +814,8 @@ Describe 'A VirtualBox start with the shared files' {
         BeforeEach {
             $script:context = New-TestContext -System 'Linux' -Path "$script:media/PVM"
             [IO.File]::WriteAllText($script:windowsList, (Get-TestList @(, @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox'))))
+            # This user may open the stick's disk (LinuxStart.Tests.ps1 tests the password step).
+            Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $true }
         }
 
         It 'uses a VirtualBox home of its own, and adds the VM to its list before the start' {
@@ -831,6 +879,14 @@ Describe 'A VirtualBox start with the shared files' {
             [IO.File]::WriteAllText($script:linuxList, (Get-TestList @(, @($script:uuid, "$script:media/PVM/VirtualBox/Other/Other.vbox")) -System 'linux'))
             Get-TestStop $script:run | Should -BeLike 'VirtualBox''s VM list on the stick (VirtualBox.xml) names another .vbox file for the VM*'
             $script:order | Should -BeNullOrEmpty
+        }
+
+        It 'stops before any write, and adds nothing, when its list is not UTF-8' {
+            $null = New-Item -ItemType Directory -Path (Split-Path $script:linuxList) -Force
+            [IO.File]::WriteAllBytes($script:linuxList, [byte[]](Get-TestUtf8 (Get-TestList @() -System 'linux')) + [byte[]](0xFF))
+            Get-TestStop $script:run | Should -BeExactly 'VirtualBox''s VM list for Linux (VirtualBox.xml in VirtualBox-linux) is not UTF-8 text, as VirtualBox writes it, so the launcher cannot tell whether it names the VM. Nothing was started.'
+            $script:order | Should -BeNullOrEmpty
+            $script:record | Should -Not -Exist
         }
 
         It 'stops before the question and any write at a state that Windows saved' {
