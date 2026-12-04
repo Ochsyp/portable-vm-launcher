@@ -1760,6 +1760,7 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'Note: the launcher could not check whether the VM runs, so it checks again: Call cancelled'; Kind = 'note: a check whether the VM runs failed' }
         @{ Message = "Note: stick.vmdk could not be read once more after VirtualBox's background service ended: Could not find file."; Kind = 'note: a disk file could not be read once more' }
         @{ Message = "Note: VirtualBox's background service still ran 60 s after the VM ended, so the launcher read stick.vmdk once more without waiting longer"; Kind = 'note: the background service still ran after the VM ended' }
+        @{ Message = 'Note: VBoxManage could not tell its version: x'; Kind = 'note: VBoxManage could not tell its version' }
     ) {
         Get-CompareKind -Message $Message -Version 'v2' | Should -BeExactly $Kind
     }

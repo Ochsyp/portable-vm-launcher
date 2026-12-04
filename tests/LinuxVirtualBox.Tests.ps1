@@ -627,9 +627,15 @@ Describe 'A PC that is too small, on Linux' {
         else { $text | Should -BeNullOrEmpty }
     }
 
-    It 'stops when VirtualBox.xml cannot be read, and needs none' {
-        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) | Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
+    It 'stops when VirtualBox.xml cannot be read, names it, and needs none' {
+        Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) |
+            Should -BeExactly 'The launcher cannot read VirtualBox''s VM list for Linux (VirtualBox.xml), so it cannot tell whether a setting in it gives the VM another size than the .vbox says. Nothing was started.'
         Get-PvmSmallPcStop -Context $script:context -Vbox (Get-TestVbox '<Memory RAMSize="4096"/>') | Should -BeNullOrEmpty
+    }
+
+    It 'names the .vbox when that is what cannot be read, also beside a VirtualBox.xml that can' {
+        Get-PvmSmallPcStop -Context $script:context -Vbox ([Text.Encoding]::UTF8.GetBytes('<VirtualBox>')) -Registry ([Text.Encoding]::UTF8.GetBytes('<VirtualBox/>')) |
+            Should -BeLike 'The launcher cannot read from the .vbox how much memory the VM gets*'
     }
 
     It 'reads the VM''s memory as VirtualBox does: <Tag>' -ForEach @(
@@ -686,7 +692,7 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Get-PvmDescriptorChange { [pscustomobject]@{ Path = $Path } }
         Mock -ModuleName PortableVM Save-PvmFileChange { $script:order += 'write' }
         Mock -ModuleName PortableVM Watch-PvmVm { $script:order += 'watch' }
-        # The record of VirtualBox's version is written after the start (VirtualBoxFiles.Tests.ps1).
+        # The record of VirtualBox's version is written before the writes (VirtualBoxFiles.Tests.ps1).
         Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock -ModuleName PortableVM Invoke-PvmDisarmAfterStop { $script:order += 'disarm'; $true }
         $script:started = @{ ExitCode = 0; Output = 'ok' }
@@ -821,6 +827,14 @@ Describe 'A VirtualBox start on Linux' {
         $script:context.WouldStop | Should -BeLike '*kernel driver is not loaded*'
     }
 
+    It 'logs the stop of a dry run with an empty .vbox, and ends as a dry run' {
+        $script:context.DryRun = $true
+        [IO.File]::WriteAllText($script:vbox, '')
+        & $script:run | Should -BeExactly 'DryRun'
+        $script:context.WouldStop | Should -Not -BeNullOrEmpty
+        $script:order | Should -Not -Contain 'start'
+    }
+
     It 'says of the background service that it is this user''s' {
         Mock -ModuleName PortableVM Invoke-PvmTestProcess { $true }
         Mock -ModuleName PortableVM Wait-PvmProcessExit {}
@@ -884,6 +898,19 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Get-PvmUserName { $script:user }
         Write-PvmLog -Path $script:log -Message $Text
         [IO.File]::ReadAllText($script:log) | Should -Match ([regex]::Escape("  $Shown"))
+    }
+
+    It 'keeps VirtualBox''s state <Word> in the log for a user of that name' -ForEach @(
+        @{ Word = 'poweroff' }, @{ Word = 'running' }, @{ Word = 'aborted-saved' }, @{ Word = 'gurumeditation' }, @{ Word = 'saved' }
+    ) {
+        InModuleScope PortableVM { $script:PvmLogPlace = @() }
+        $script:user = $Word
+        Mock -ModuleName PortableVM Get-PvmUserName { $script:user }
+        Write-PvmLog -Path $script:log -Message "VirtualBox VM state: `"$Word`""
+        Write-PvmLog -Path $script:log -Message "VMState=`"$Word`" /x/$Word/y"
+        $text = [IO.File]::ReadAllText($script:log)
+        $text | Should -Match ([regex]::Escape("  VirtualBox VM state: `"$Word`""))
+        $text | Should -Match ([regex]::Escape("  VMState=`"$Word`" /x/<user>/y"))
     }
 
     It 'keeps every kind of line that the stick-check tool knows, whatever the user''s name is' {

@@ -174,7 +174,8 @@ function Hide-PvmLogPlace {
     # The user's name only as a part of a path or after a sign, since it can be a word of the launcher's.
     $user = "$(Get-PvmUserName)"
     if ($user.Length -lt 3 -or @('dev', 'home', 'media', 'mnt', 'run', 'tmp', 'usr', 'root') -contains $user) { return $Message }
-    $Message -creplace "(?<=[/~'""=:@])$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
+    # VirtualBox's state of the VM is its word, whatever the user is called.
+    $Message -creplace "(?<=[/~'""=:@])(?<!state: ""|VMState="")$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
 }
 
 # Return the name of the user who runs the launcher. Tests mock this.
@@ -3997,9 +3998,10 @@ function Get-PvmVmxMemory {
 }
 
 # Return the memory that the .vbox bytes $Vbox give the VM: its MB, the largest one when they hold
-# several, as with snapshots, or 0 when they do not say; and Another, whether a setting of
+# several, as with snapshots, or 0 when they do not say; Another, whether a setting of
 # VirtualBox's own, in them or in the bytes $Registry of VirtualBox.xml, when there is one, gives it
-# another size.
+# another size; and Unread, the file that gave no size: 'Registry' when VirtualBox.xml cannot be
+# read, 'Vbox' when the .vbox cannot or says none, or ''.
 function Get-PvmVboxMemory {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4009,11 +4011,14 @@ function Get-PvmVboxMemory {
     )
     [int64]$memory = 0
     $another = $false
-    if ($null -eq $Vbox -or -not $Vbox.Count) { return [pscustomobject]@{ MB = [int64]0; Another = $false } }
+    $unread = 'Vbox'
+    if ($null -eq $Vbox -or -not $Vbox.Count) { return [pscustomobject]@{ MB = [int64]0; Another = $false; Unread = 'Vbox' } }
     try {
         $settings = New-Object System.Xml.XmlReaderSettings
         $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-        foreach ($bytes in @(, $Registry) + @(, $Vbox)) {
+        foreach ($file in @{ Name = 'Registry'; Bytes = $Registry }, @{ Name = 'Vbox'; Bytes = $Vbox }) {
+            $bytes = $file.Bytes
+            $unread = $file.Name
             if ($null -eq $bytes -or -not $bytes.Count) { continue }
             $reader = [System.Xml.XmlReader]::Create([IO.MemoryStream]::new([byte[]]$bytes), $settings)
             try {
@@ -4028,8 +4033,9 @@ function Get-PvmVboxMemory {
                 $size
             })
         if ($sizes.Count) { $memory = ($sizes | Measure-Object -Maximum).Maximum }
+        $unread = if ($memory -lt 1) { 'Vbox' } else { '' }
     } catch { $memory = 0 }
-    [pscustomobject]@{ MB = [int64]$memory; Another = $another }
+    [pscustomobject]@{ MB = [int64]$memory; Another = $another; Unread = $unread }
 }
 
 # Return the message of the stop, as $Context names the VM, for a PC that would keep less than 2 GB
@@ -4058,11 +4064,13 @@ function Get-PvmSmallPcStop {
     }
     $memory = [int64]0
     $another = $false
+    $unread = ''
     if ($PSBoundParameters.ContainsKey('Vmx')) { $memory = Get-PvmVmxMemory -Vmx $Vmx }
     else {
         $read = Get-PvmVboxMemory -Vbox $Vbox -Registry $Registry
         $memory = $read.MB
         $another = $read.Another
+        $unread = $read.Unread
     }
     if ($another) {
         if (-not $linux) { return }
@@ -4070,6 +4078,9 @@ function Get-PvmSmallPcStop {
     }
     if ($memory -lt 1) {
         if (-not $linux) { return }
+        if ($unread -eq 'Registry') {
+            return (Format-PvmMessage -Names $Context.Names -Template 'The launcher cannot read VirtualBox''s VM list for Linux (VirtualBox.xml), so it cannot tell whether a setting in it gives {vm} another size than the .vbox says. Nothing was started.')
+        }
         return (Format-PvmMessage -Names $Context.Names -Template 'The launcher cannot read from the .vbox how much memory {vm} gets, so it cannot tell whether it fits this PC. Nothing was started.')
     }
     if ($pc.MemoryMB - $memory -ge 2048) { return }
@@ -4541,9 +4552,9 @@ function Get-PvmListStickFolder {
 
 # Return the stop message when the VM list $Bytes, as the start would leave it, names another
 # .vbox for the VM than the settings of $Context, at the stick folder as this system spells it
-# ($Context.Location), or names the VM more than once; else ''. VirtualBox starts the VM with the
-# file its list names. A list without the VM is left to the start, which stops at it on Windows
-# and adds the VM on Linux.
+# ($Context.Location), or names the VM more than once, or, on Linux, is not UTF-8; else ''.
+# VirtualBox starts the VM with the file its list names. A list without the VM is left to the
+# start, which stops at it on Windows and adds the VM on Linux.
 function Get-PvmVmListStop {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4551,9 +4562,17 @@ function Get-PvmVmListStop {
         [Parameter(Mandatory)][pscustomobject]$Context,
         [AllowNull()][byte[]]$Bytes
     )
+    $names = $Context.Names
+    # On Linux the start would add the VM to a list that it cannot read, which may name it already.
+    if ($null -ne $Bytes -and (Test-PvmLinuxHost)) {
+        try { $null = (New-Object System.Text.UTF8Encoding $false, $true).GetString($Bytes) }
+        catch {
+            return (Format-PvmMessage -Names $names -Values @{ Home = ([string]$Context.Settings['VirtualBoxHome']).TrimEnd('\', '/') + '-linux' } -Template (
+                    'VirtualBox''s VM list for Linux (VirtualBox.xml in {Home}) is not UTF-8 text, as VirtualBox writes it, so the launcher cannot tell whether it names {vm}. Nothing was started.'))
+        }
+    }
     $entries = @(Get-PvmListEntry -Bytes $Bytes -Uuid $Context.VmFiles.VirtualBoxVmUuid)
     if (-not $entries.Count) { return '' }
-    $names = $Context.Names
     if ($entries.Count -gt 1) {
         return (Format-PvmMessage -Names $names -Values @{ Count = $entries.Count } -Template (
                 'VirtualBox''s VM list on the stick (VirtualBox.xml) names {vm} {Count} times, so the launcher cannot tell which .vbox file VirtualBox would use. ' +
@@ -4682,8 +4701,8 @@ function Get-PvmVersionStop {
 # alone when the version is unknown, by a safe write (Write-PvmFile) of the record
 # (Get-PvmVirtualBoxRecordPath), unless it says so already. The saved state's system comes from the
 # record, so it is written also without a version. The record is only the launcher's note, so what a cut-off write of it left
-# beside it goes first, since the write states the truth now. The VM runs by then, so a write that
-# fails is logged to $Context.LogPath and the start goes on.
+# beside it goes first, since the write states the truth now. It is written before any file of the
+# start changes, so a write that fails is logged to $Context.LogPath and stops the start.
 function Write-PvmVirtualBoxRecord {
     [CmdletBinding()]
     param(
@@ -4708,7 +4727,10 @@ function Write-PvmVirtualBoxRecord {
             $null = Write-PvmFile -Path $path -Bytes $bytes
         }
     } catch {
-        Write-PvmLog -Path $Context.LogPath -Message "Could not record which VirtualBox started the VM: $($_.Exception.Message)"
+        Write-PvmLog -Path $Context.LogPath -Message "Could not record which VirtualBox starts the VM: $(Get-PvmErrorText -ErrorRecord $_)"
+        throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Context.Names -Values @{ Cause = (Get-PvmWriteCause -ErrorRecord $_ -Path $path) } -Template (
+                    'The launcher could not record that this PC starts {vm}, in LauncherData\state\virtualbox.txt, because {Cause}. ' +
+                    'Without it, the other system could later try to resume a state it cannot. Nothing was started.')))
     }
 }
 
@@ -5324,15 +5346,17 @@ function Get-PvmVirtualBoxStateMessage {
 }
 
 # Start the VirtualBox VM $VmUuid with VBoxManage at $VBoxManage and log to $LogPath which version
-# of VirtualBox started it. Throws a stop with VBoxManage's output when the start fails, naming
-# the VM as $Names says (Format-PvmMessage).
+# of VirtualBox started it, as VBoxManage gave it before, $VersionText, which may be ''. Throws a
+# stop with VBoxManage's output when the start fails, naming the VM as $Names says
+# (Format-PvmMessage).
 function Start-PvmVirtualBoxVm {
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)][string]$VBoxManage,
         [Parameter(Mandatory)][string]$VmUuid,
         [Parameter(Mandatory)][hashtable]$Names,
-        [Parameter(Mandatory)][string]$LogPath
+        [Parameter(Mandatory)][string]$LogPath,
+        [AllowEmptyString()][string]$VersionText = ''
     )
     if (-not $PSCmdlet.ShouldProcess($VmUuid, 'Start the VM in VirtualBox')) { return }
     $start = Invoke-PvmNative -FilePath $VBoxManage -ArgumentList @('startvm', $VmUuid, '--type', 'gui')
@@ -5341,7 +5365,7 @@ function Start-PvmVirtualBoxVm {
         $hint = if ((Test-PvmLinuxHost) -and $start.Output -match 'VERR_VMX_IN_VMX_ROOT_MODE|VERR_SVM_IN_USE') { "`n`nAnother program on this PC uses the processor's VM feature. Close other VM programs, then start {vm} again." } else { '' }
         throw (Get-PvmStopException -Message (Format-PvmMessage -Names $Names -Template "VirtualBox could not start {vm}:`n`n{Output}$hint" -Values @{ Output = $start.Output }))
     }
-    Write-PvmLog -Path $LogPath -Message "Started with VirtualBox $((Invoke-PvmNative -FilePath $VBoxManage -ArgumentList @('--version')).Output)"
+    Write-PvmLog -Path $LogPath -Message ("Started with VirtualBox $VersionText".TrimEnd())
 }
 
 # Start the VM in VirtualBox from the folder $VirtualBoxDir on the raw disk $Drive, as $Context and
@@ -5421,10 +5445,20 @@ function Invoke-PvmVirtualBox {
     $vbox = Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox']
     $adapters = Get-PvmAdapterStop -Context $Context -Bytes (Read-PvmFileOrNull -Path $vbox)
     if ($adapters) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $adapters }
+    # A VBoxManage that cannot tell its version gives none, which stops nothing; the start's log
+    # line names the version from this one call.
     $version = ''
+    $versionText = ''
     if ($Snapshot.VirtualBoxSigned) {
-        $versionRun = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('--version')
-        if ($null -ne $versionRun -and $versionRun.ExitCode -eq 0) { $version = Get-PvmVirtualBoxMainVersion -Text "$($versionRun.Output)" }
+        try { $versionRun = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('--version') }
+        catch {
+            $versionRun = $null
+            Write-PvmLog -Path $log -Message "Note: VBoxManage could not tell its version: $(Get-PvmErrorText -ErrorRecord $_)"
+        }
+        if ($null -ne $versionRun -and $versionRun.ExitCode -eq 0) {
+            $versionText = "$($versionRun.Output)".Trim()
+            $version = Get-PvmVirtualBoxMainVersion -Text $versionText
+        }
     }
     $record = Read-PvmVirtualBoxRecord -Path (Get-PvmVirtualBoxRecordPath -Context $Context)
     $versions = Get-PvmVersionStop -Context $Context -Version $version -Record $record
@@ -5486,19 +5520,23 @@ function Invoke-PvmVirtualBox {
     # on Windows only the .vbox counts for the size.
     $vboxBytes = if ($null -ne $vboxChange) { , $vboxChange.New } else { , (Read-PvmFileOrNull -Path $vbox) }
     $registryBytes = if ($null -ne $registryChange -and $linux) { , $registryChange.New } else { , (Read-PvmLinuxRegistry -Path $registry) }
-    $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VirtualBoxState.State -eq 'Saved')
-    if ($small -and $small -cne $said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
     # VirtualBox starts the VM with the .vbox that its VM list names. On Linux a list without the VM
-    # gets it added right before the start.
+    # gets it added right before the start. A list that cannot be read stops before the size, which
+    # reads it too.
     $listNow = if ($null -ne $registryChange) { , $registryChange.New } else { , (Read-PvmFileOrNull -Path $registry) }
     $listed = Get-PvmVmListStop -Context $Context -Bytes $listNow
     if ($listed) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $listed }
+    $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VirtualBoxState.State -eq 'Saved')
+    if ($small -and $small -cne $said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
     $register = if ($linux -and -not @(Get-PvmListEntry -Bytes $listNow -Uuid $uuid).Count) { $vbox } else { '' }
     $changes = @(@(
             $vboxChange
             $registryChange
             if ($disk) { Get-PvmDescriptorChange -Path $disk -Layout $layout -BackupPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.orig') -PreviousPath (Get-PvmBackupPath @backup -Path $disk -Suffix '.previous.orig') -LogPath $log }
         ) | Where-Object { $null -ne $_ })
+    # The record comes before the first write, so that the other system learns of this start even
+    # when the launcher ends before it watches the VM; one that cannot be written stops the start.
+    if (-not $Context.DryRun) { Write-PvmVirtualBoxRecord -Context $Context -Version $version }
     $writing = ''
     try { foreach ($change in $changes) { $writing = $change.Path; Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun } }
     catch {
@@ -5516,7 +5554,7 @@ function Invoke-PvmVirtualBox {
 
     # From here a stop leaves no disk file pointed at the stick.
     $copies = @{ Root = $Context.Root; Backups = $Context.Backups; Path = $disk }
-    try { $started = Invoke-PvmVirtualBoxStart -Context $Context -VBoxManage $vboxManage -VmUuid $uuid -Register $register }
+    try { $started = Invoke-PvmVirtualBoxStart -Context $Context -VBoxManage $vboxManage -VmUuid $uuid -Register $register -VersionText $versionText }
     catch {
         $failure = $_
         if (-not (Invoke-PvmDisarmAfterStop -Context $Context -Program 'VirtualBox' -Disk $disk -Copies $copies)) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $failure) }
@@ -5525,13 +5563,13 @@ function Invoke-PvmVirtualBox {
     # A VM that VirtualBox says runs already, started in the seconds since the checks, runs from
     # the armed file too, so it is watched as well.
     if ($started -eq 'AlreadyRunning') { Write-PvmLog -Path $log -Message 'Already running in VirtualBox.' }
-    Write-PvmVirtualBoxRecord -Context $Context -Version $version
     Watch-PvmVm -Context $Context -Program 'VirtualBox' -Disk $disk -Copies $copies
     'Started'
 }
 
 # Ask VirtualBox at $VBoxManage once more whether it lists the VM $VmUuid and in which state, as
-# $Context describes, and start it (Start-PvmVirtualBoxVm). With $Register, the .vbox of a VM that
+# $Context describes, and start it (Start-PvmVirtualBoxVm, with VBoxManage's own words for its
+# version, $VersionText, when the launcher has them). With $Register, the .vbox of a VM that
 # Linux's own VM list lacks, it adds the VM to that list first, in the VirtualBox home that
 # VBOX_USER_HOME names. Returns 'Started', or 'AlreadyRunning' when VirtualBox says the VM runs;
 # throws a stop when VirtualBox cannot add, list or read it, or the VM is in a state it cannot
@@ -5543,7 +5581,8 @@ function Invoke-PvmVirtualBoxStart {
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$VBoxManage,
         [Parameter(Mandatory)][string]$VmUuid,
-        [string]$Register = ''
+        [string]$Register = '',
+        [AllowEmptyString()][string]$VersionText = ''
     )
     $vboxManage = $VBoxManage
     $uuid = $VmUuid
@@ -5577,7 +5616,7 @@ function Invoke-PvmVirtualBoxStart {
     $activity = Get-PvmVirtualBoxActivity -State "$state"
     if ($activity -eq 'Running') { return 'AlreadyRunning' }
     if ($activity -ne 'Off') { throw (Get-PvmStopException -Message (Get-PvmVirtualBoxStateMessage -State "$state" -Names $names)) }
-    Start-PvmVirtualBoxVm -VBoxManage $vboxManage -VmUuid $uuid -Names $names -LogPath $log
+    Start-PvmVirtualBoxVm -VBoxManage $vboxManage -VmUuid $uuid -Names $names -LogPath $log -VersionText $VersionText
     'Started'
 }
 
@@ -5981,8 +6020,11 @@ function Watch-PvmVm {
     }
     try { $shown = Get-PvmDescriptorBytesState -Bytes ([IO.File]::ReadAllBytes($Disk)) }
     catch {
+        # The disarm is not confirmed, so the user is told, with what the file shows now.
         Write-PvmLog -Path $log -Message "Note: $name could not be read once more after VirtualBox's background service ended: $(Get-PvmErrorText -ErrorRecord $_)"
-        return
+        throw (Get-PvmStopException -Message ((Format-PvmMessage -Names $Context.Names -Values @{ Name = $name } -Template (
+                            "{VM} has ended, but the launcher could not read {Name} once more after VirtualBox's background service ended, so it cannot tell whether the file still points at the stick.")) +
+                "`n`n$(Get-PvmStillArmedText -Context $Context -Disk $Disk)"))
     }
     if ($shown.Armed) { Write-PvmLog -Path $log -Message "${name}: pointed at the stick again after the VM ended" }
     # What the disarm wrote may hold a line the launcher does not know.

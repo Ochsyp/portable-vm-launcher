@@ -4656,10 +4656,12 @@ Describe 'Arm, verify, watch' -Tag 'WindowsOnly' {
             @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -eq 'Note: stick.vmdk could not be pointed away from the stick: it is missing' }).Count | Should -Be 2
         }
 
-        It 'ends normally, with a note, when the file cannot be read once more after the background service ended' {
+        It 'says so, with exit code 1, when the file cannot be read once more after the background service ended' {
             Mock -ModuleName PortableVM Wait-PvmProcessExit { Remove-Item -LiteralPath $script:stick.VirtualBoxDisk }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
-            $result.ExitCode | Should -Be 0 -Because $result.Message
+            $result.ExitCode | Should -Be 1
+            $result.Message | Should -BeExactly ("The VM has ended, but the launcher could not read stick.vmdk once more after VirtualBox's background service ended, so it cannot tell whether the file still points at the stick.`n`n" +
+                'stick.vmdk is missing now. If the stick was pulled out, the file on it may still name the stick''s disk. Start the VM only through the launcher, whose next start sets that right.')
             @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -like "Note: stick.vmdk could not be read once more after VirtualBox's background service ended: *" }).Count | Should -Be 1
         }
 
