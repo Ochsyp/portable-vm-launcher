@@ -74,7 +74,7 @@ Describe 'The gate of a run on Linux' {
     It 'stops a run as root before the lock, and says why' {
         $script:uid = '0'
         $result = Invoke-PortableVM -LauncherPath $script:launcher
-        $stop = 'Start the VM as your own user, not with sudo: VirtualBox would keep the VM''s files as root''s, and your next start would fail on them. Nothing was started.'
+        $stop = 'Start the VM as your own user, not as root: VirtualBox would keep the VM''s files as root''s, and your next start would fail on them. Nothing was started.'
         $result.ExitCode | Should -Be 1
         $result.Message | Should -BeExactly $stop
         Should -Invoke -CommandName Invoke-PvmEnterLock -ModuleName PortableVM -Times 0 -Exactly

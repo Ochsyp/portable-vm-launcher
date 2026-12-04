@@ -838,7 +838,7 @@ function Get-PvmRootMessage {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    'Start the VM as your own user, not with sudo: VirtualBox would keep the VM''s files as root''s, and your next start would fail on them. Nothing was started.'
+    'Start the VM as your own user, not as root: VirtualBox would keep the VM''s files as root''s, and your next start would fail on them. Nothing was started.'
 }
 
 # Return the effective user ID of this process on Linux, the second number of the Uid line in
