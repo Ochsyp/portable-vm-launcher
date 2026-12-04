@@ -3477,22 +3477,24 @@ Describe 'The drive letter' {
         It 'stops before it reads a disk on a system where it cannot find the stick yet' {
             Mock -ModuleName PortableVM Get-PvmStickLocation { $null }
             Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+            Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher
             $result.ExitCode | Should -Be 1
-            $result.Message | Should -BeExactly 'On this system the launcher cannot tell yet which disk is the USB stick; so far it starts the VM only on Windows. Nothing was started.'
+            $result.Message | Should -BeExactly 'On this system the launcher cannot tell which disk is the USB stick; it starts the VM on Windows and Linux only. Nothing was started.'
             Should -Invoke -CommandName Invoke-PvmGetPartition -ModuleName PortableVM -Times 0 -Exactly
             Should -Invoke -CommandName Invoke-PvmGetDisk -ModuleName PortableVM -Times 0 -Exactly
-            (Get-TestLog -Path $script:stick.Log) | Should -Contain 'STOPPED: On this system the launcher cannot tell yet which disk is the USB stick; so far it starts the VM only on Windows. Nothing was started.'
+            (Get-TestLog -Path $script:stick.Log) | Should -Contain 'STOPPED: On this system the launcher cannot tell which disk is the USB stick; it starts the VM on Windows and Linux only. Nothing was started.'
         }
 
-        It 'stops with the plain message before the rights check and the lock on a system other than Windows, where the rights check throws: dry run <DryRun>' -ForEach @(
+        It 'stops with the plain message before the rights check and the lock on a system other than Windows and Linux, where the rights check throws: dry run <DryRun>' -ForEach @(
             @{ DryRun = $false; Start = '----- Start VM -----'; End = '----- End: exit code 1 -----' }
             @{ DryRun = $true; Start = '----- Start VM (dry run) -----'; End = '----- End (dry run): exit code 1 -----' }
         ) {
             Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+            Mock -ModuleName PortableVM Test-PvmLinuxHost { $false }
             Mock -ModuleName PortableVM Invoke-PvmTestAdministrator { throw [PlatformNotSupportedException]::new('Windows Principal functionality is not supported on this platform.') }
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -DryRun:$DryRun
-            $stop = 'On this system the launcher cannot tell yet which disk is the USB stick; so far it starts the VM only on Windows. Nothing was started.'
+            $stop = 'On this system the launcher cannot tell which disk is the USB stick; it starts the VM on Windows and Linux only. Nothing was started.'
             $result.ExitCode | Should -Be 1
             $result.Message | Should -BeExactly $stop
             $result.Icon | Should -BeExactly 'Error'

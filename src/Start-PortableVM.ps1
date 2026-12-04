@@ -1,7 +1,9 @@
 <#
   Starts the VM straight from this USB stick, using the hypervisor installed
   on this PC: VMware Workstation if present, otherwise VirtualBox. No VM list is shown.
-  Double-click "Start VM.cmd" (one folder up) to run it.
+  Double-click "Start VM.cmd" (one folder up) to run it on Windows, or "Start VM.desktop" on
+  Linux, where it runs as the user and the VM gets the stick's disk through the administrator
+  password, once per plug-in.
 
   The VM boots this stick itself (raw disk). Before every start the launcher:
     - asks for administrator rights (needed to give a VM a physical disk),
@@ -35,6 +37,7 @@ param([switch]$DryRun)
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
 $script:AskingForRights = $false
+$script:OnWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 
 # --- Log and dialogs -------------------------------------------------------------------------
 # The script logs what happens before the module runs and when the module cannot run, in the
@@ -104,12 +107,33 @@ function Open-AppendStream([string]$Path) {
     [IO.FileStream]::new($Path, [IO.FileMode]::Append, [IO.FileAccess]::Write, $share, 4096, [IO.FileOptions]::None)
 }
 
+# Return the log message $Message as Hide-PvmLogPlace in the module gives it on Linux, where the
+# stick's folder and the home folder name the user: their paths become <stick> and <home>, and
+# devices, mounts, other home folders and the user's name go too. On Windows it stays as it is.
+function Hide-LogPlace([string]$Message) {
+    if ($script:OnWindows) { return $Message }
+    $places = @()
+    foreach ($place in @(@{ Text = [IO.Path]::GetDirectoryName($Here); Name = '<stick>' }, @{ Text = [Environment]::GetFolderPath('UserProfile'); Name = '<home>' })) {
+        $text = "$($place.Text)".TrimEnd('/')
+        if ($text.Length -lt 2) { continue }
+        $places += [pscustomobject]@{ Text = $text; Name = $place.Name }
+        if ($text -cmatch '\A((?:/run)?/media/[^/]+)/') { $places += [pscustomobject]@{ Text = $Matches[1]; Name = '<mounts>' } }
+    }
+    foreach ($place in @($places | Sort-Object -Property { $_.Text.Length } -Descending)) { $Message = $Message.Replace($place.Text, $place.Name) }
+    $Message = $Message -creplace '/dev/(?!PortableVM-disarmed(?![\w/-]|\.\w))[^\s"''<>|()]*[^\s"''<>|().,;:]', '<device>'
+    $Message = $Message -creplace '/tmp/\.vbox-[^/\s"'']+-ipc', '<ipc>'
+    $Message = $Message -creplace '(?:(?:/run)?/media|/mnt)/[^\s"'',;)]+', '<mounts>' -creplace '/home/[^\s"'',;)]+', '<home>'
+    $user = "$([Environment]::UserName)"
+    if ($user.Length -lt 3 -or @('dev', 'home', 'media', 'mnt', 'run', 'tmp', 'usr', 'root') -contains $user) { return $Message }
+    $Message -creplace "(?<=[/~'""=:@])(?<!state: ""|VMState="")$([regex]::Escape($user))(?![\w-]|\.\w)", '<user>'
+}
+
 # Show $Message in the log's format on the console and append it to
 # LauncherData\logs\launcher.log beside the Launcher folder, in one write as Write-PvmLog does,
 # creating the logs folder. Returns '' when the text is written, or when there is no LauncherData
 # and so no log; else the cause, without a path, of why it could not be written. It never throws.
 function Add-LogLine([string]$Message) {
-    $text = Format-LogText -Time ([DateTimeOffset]::Now) -ProcessId $PID -Message $Message
+    $text = Format-LogText -Time ([DateTimeOffset]::Now) -ProcessId $PID -Message (Hide-LogPlace -Message $Message)
     Write-Host $text
     # .NET builds the paths, since PowerShell can throw for a removable drive that is gone, as when
     # the stick was pulled; the logs folder comes first, then the file.
@@ -165,10 +189,60 @@ function Add-StopLine([string]$Message, [System.Management.Automation.ErrorRecor
     Add-LogLine -Message ($lines -join "`n")
 }
 
+# Return whether the file $Path is there.
+function Test-ProgramFile([string]$Path) {
+    [IO.File]::Exists($Path)
+}
+
+# Return the path of the Linux program $Name in /usr/bin or /bin, or '' when it is in neither. The
+# search path is not asked, since a folder of the user could come first there.
+function Find-DialogProgram([string]$Name) {
+    foreach ($folder in '/usr/bin/', '/bin/') { if (Test-ProgramFile -Path ($folder + $Name)) { return ($folder + $Name) } }
+    ''
+}
+
+# Run the dialog program $Path with $Arguments, wait until it is closed and return its exit code.
+function Invoke-DialogProgram([string]$Path, [string[]]$Arguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { & $Path @Arguments 2>$null | Out-Null }
+    finally { $ErrorActionPreference = $previous }
+    $LASTEXITCODE
+}
+
+# On Linux, show $Message in a window titled $Caption with the icon $Icon: with zenity, which shows
+# it as text and not as markup, or else with xmessage; without either, on the console.
+function Show-LinuxDialog([string]$Message, [string]$Icon, [string]$Caption) {
+    $zenity = Find-DialogProgram -Name 'zenity'
+    if ($zenity) {
+        $kind = switch ($Icon) { 'Error' { '--error' } 'Warning' { '--warning' } default { '--info' } }
+        $null = Invoke-DialogProgram -Path $zenity -Arguments @($kind, '--no-markup', '--title', $Caption, '--text', $Message)
+        return
+    }
+    $xmessage = Find-DialogProgram -Name 'xmessage'
+    if ($xmessage) {
+        $null = Invoke-DialogProgram -Path $xmessage -Arguments @('-center', '-title', $Caption, '-buttons', 'OK:0', '-default', 'OK', $Message)
+        return
+    }
+    Write-Host "${Caption}: $Message"
+}
+
+# On Linux, ask $Message in a window titled $Caption with Yes and No and No as the default, with
+# zenity or else xmessage, and return whether the answer is Yes. Without either the answer is No.
+function Show-LinuxQuestion([string]$Message, [string]$Caption) {
+    $zenity = Find-DialogProgram -Name 'zenity'
+    if ($zenity) { return ((Invoke-DialogProgram -Path $zenity -Arguments @('--question', '--default-cancel', '--no-markup', '--title', $Caption, '--text', $Message)) -eq 0) }
+    $xmessage = Find-DialogProgram -Name 'xmessage'
+    if ($xmessage) { return ((Invoke-DialogProgram -Path $xmessage -Arguments @('-center', '-title', $Caption, '-buttons', 'No:1,Yes:0', '-default', 'No', $Message)) -eq 0) }
+    $false
+}
+
 # Show $Message in a dialog titled $Caption, 'Portable VM' when empty, with the icon $Icon (Error,
-# Warning or Information) on the default desktop, so it shows although the console is hidden.
+# Warning or Information) on the default desktop, so it shows although the console is hidden. On
+# Linux Show-LinuxDialog shows it.
 function Show-Dialog([string]$Message, [string]$Icon, [string]$Caption) {
     if (-not $Caption) { $Caption = 'Portable VM' }
+    if (-not $script:OnWindows) { return (Show-LinuxDialog -Message $Message -Icon $Icon -Caption $Caption) }
     Add-Type -AssemblyName System.Windows.Forms
     [void][System.Windows.Forms.MessageBox]::Show($Message, $Caption,
         [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]$Icon,
@@ -224,10 +298,11 @@ function Test-LockHeld([string]$Name) {
 
 # Before the step below asks for administrator rights: when another run holds the lock, return the
 # busy result (Get-PvmBusyMessage in the module), so that a second double-click gets no prompt;
-# else log the request and let Show-Message log a declined or failed one. A dry run, or a process
-# that has the rights, asks for nothing, and the module checks the lock itself.
+# else log the request and let Show-Message log a declined or failed one. A dry run, a process
+# that has the rights, or a run on Linux, which needs none, asks for nothing, and the module checks
+# the lock itself.
 function Invoke-RightsRequest {
-    if ($DryRun -or (Test-Administrator)) { return }
+    if (-not $script:OnWindows -or $DryRun -or (Test-Administrator)) { return }
     if (Test-LockHeld -Name 'Global\PortableVM-Launcher') {
         $message = 'Another run of the launcher is in progress on this PC: a start of the VM or a dry run, or the launcher watching the VM while it runs. If the VM runs, nothing needs doing; otherwise wait until that run has finished, then start the VM again. Nothing was started.'
         $message = Add-LogNote -Message $message -Problem (Add-StopLine -Message $message)
@@ -235,38 +310,6 @@ function Invoke-RightsRequest {
     }
     $null = Add-LogLine -Message 'Asking for administrator rights'
     $script:AskingForRights = $true
-}
-
-# An error that no step of this script handles ends the run here: it is logged with its details
-# and shown, and the exit code is 1.
-trap {
-    $script:AskingForRights = $false
-    $message = "Unexpected error in Start-PortableVM.ps1: $($_.Exception.Message)"
-    # Nothing may keep the trap from its message and its exit code, a failed log line neither.
-    $problem = try { Add-StopLine -Message $message -ErrorRecord $_ } catch { Get-ErrorCause -Exception $_.Exception }
-    $message = Add-LogNote -Message $message -Problem $problem
-    try { Show-Message -Message $message -Icon 'Error' -Caption '' }
-    catch { Write-Host "The message could not be shown: $($_.Exception.Message)" }
-    exit 1
-}
-
-$busy = Invoke-RightsRequest
-if ($null -ne $busy) {
-    $busy = Show-Result -Result $busy
-    exit $busy.ExitCode
-}
-
-# --- Administrator rights -------------------------------------------------------------
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$isAdmin = (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin -and -not $DryRun) {
-    try {
-        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden `
-            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"")
-    } catch {
-        Show-Message 'The launcher needs administrator rights, because the VM boots this USB stick directly.' 'Warning'
-    }
-    exit
 }
 
 # --- Start -------------------------------------------------------------------------------
@@ -277,9 +320,11 @@ if (-not $isAdmin -and -not $DryRun) {
 # with their details as unexpected errors that name the step.
 
 # Ask $Message as a question in a dialog titled $Caption, 'Portable VM' when empty, on the default
-# desktop, with Yes and No and No as the default button, and return whether the answer is Yes.
+# desktop, with Yes and No and No as the default button, and return whether the answer is Yes. On
+# Linux Show-LinuxQuestion asks it.
 function Show-Question([string]$Message, [string]$Caption) {
     if (-not $Caption) { $Caption = 'Portable VM' }
+    if (-not $script:OnWindows) { return (Show-LinuxQuestion -Message $Message -Caption $Caption) }
     Add-Type -AssemblyName System.Windows.Forms
     $answer = [System.Windows.Forms.MessageBox]::Show($Message, $Caption,
         [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning,
@@ -306,8 +351,50 @@ function Invoke-Launcher {
     catch { Get-UnexpectedResult -Step 'running the launcher' -ErrorRecord $_ }
 }
 
+# Run the launcher (Invoke-Launcher), show its message and return its exit code.
+function Invoke-Start {
+    $result = Show-Result -Result (Invoke-Launcher)
+    $result.ExitCode
+}
+
+# An error that no step of this script handles ends the run here: it is logged with its details
+# and shown, and the exit code is 1.
+trap {
+    $script:AskingForRights = $false
+    $message = "Unexpected error in Start-PortableVM.ps1: $($_.Exception.Message)"
+    # Nothing may keep the trap from its message and its exit code, a failed log line neither.
+    $problem = try { Add-StopLine -Message $message -ErrorRecord $_ } catch { Get-ErrorCause -Exception $_.Exception }
+    $message = Add-LogNote -Message $message -Problem $problem
+    try { Show-Message -Message $message -Icon 'Error' -Caption '' }
+    catch { Write-Host "The message could not be shown: $($_.Exception.Message)" }
+    exit 1
+}
+
+$busy = Invoke-RightsRequest
+if ($null -ne $busy) {
+    $busy = Show-Result -Result $busy
+    exit $busy.ExitCode
+}
+
 # The tests set PVM_TEST so that the module's adapters refuse to run; a value left in this
 # process's environment must not stop a real start.
 Remove-Item -LiteralPath 'Env:\PVM_TEST' -ErrorAction SilentlyContinue
-$result = Show-Result -Result (Invoke-Launcher)
-exit $result.ExitCode
+
+# On Linux the launcher runs as the user: the module asks for the administrator password only for
+# the stick's disk (Grant-PvmDiskAccess).
+if (-not $script:OnWindows) { exit (Invoke-Start) }
+
+# --- Administrator rights -------------------------------------------------------------
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdmin = (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin -and -not $DryRun) {
+    try {
+        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden `
+            -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', "`"$PSCommandPath`"")
+    } catch {
+        Show-Message 'The launcher needs administrator rights, because the VM boots this USB stick directly.' 'Warning'
+    }
+    exit
+}
+
+exit (Invoke-Start)

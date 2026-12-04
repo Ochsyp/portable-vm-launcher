@@ -686,7 +686,7 @@ Describe 'A VirtualBox start with the shared files' {
                 VirtualBoxState = [pscustomobject]@{ State = 'NotSaved' }; Step = ''; Clock = [Diagnostics.Stopwatch]::StartNew(); Times = [ordered]@{}
             }
         }
-        $script:run = { Invoke-PvmVirtualBox -Context $script:context -VirtualBoxDir '/usr/lib/virtualbox' -Drive 'x' -Decision ([pscustomobject]@{ Stops = @() }) -Snapshot ([pscustomobject]@{ VirtualBoxSigned = $true }) }
+        $script:run = { Invoke-PvmVirtualBox -Context $script:context -VirtualBoxDir '/usr/lib/virtualbox' -Drive '/dev/sdq' -Decision ([pscustomobject]@{ Stops = @() }) -Snapshot ([pscustomobject]@{ VirtualBoxSigned = $true }) }
     }
 
     Context 'on Windows' {
@@ -814,6 +814,8 @@ Describe 'A VirtualBox start with the shared files' {
         BeforeEach {
             $script:context = New-TestContext -System 'Linux' -Path "$script:media/PVM"
             [IO.File]::WriteAllText($script:windowsList, (Get-TestList @(, @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox'))))
+            # This user may open the stick's disk (LinuxStart.Tests.ps1 tests the password step).
+            Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $true }
         }
 
         It 'uses a VirtualBox home of its own, and adds the VM to its list before the start' {

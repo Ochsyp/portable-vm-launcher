@@ -367,8 +367,11 @@ Describe 'The stick on Linux' {
             @{ Case = 'opened by LVM, RAID or encryption'; Vm = @{ children = @([pscustomobject]@{ name = 'x'; type = 'lvm'; mountpoints = @($null) }) } }
         ) {
             $script:blockJson = Get-TestBlockJson -Vm $Vm
+            # A mounted one gets the steps in the file manager (LinuxStart.Tests.ps1).
+            $close = if ($Case -eq 'mounted') { 'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start the VM again.' }
+            else { 'Close it, then start the VM again.' }
             Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' |
-                Should -BeExactly "A partition in the part of the stick that the VM uses is open on this PC ($Case), and the guest would write into it meanwhile. Close it, then start the VM again. Nothing was started."
+                Should -BeExactly "A partition in the part of the stick that the VM uses is open on this PC ($Case), and the guest would write into it meanwhile. $close Nothing was started."
         }
 
         It 'stop a start while the whole disk is opened by LVM, RAID or encryption' {
@@ -529,7 +532,8 @@ Describe 'The log on Linux' {
         $null = [IO.Directory]::CreateDirectory((Join-Path $stick 'LauncherData'))
         $null = [IO.Directory]::CreateDirectory((Join-Path $stick 'Launcher'))
         $script:message = "A stop about $stick and more. Nothing was started."
-        Mock -ModuleName PortableVM Get-PvmOtherSystemMessage { $script:message }
+        Mock -ModuleName PortableVM Get-PvmEffectiveUserId { '0' }
+        Mock -ModuleName PortableVM Get-PvmRootMessage { $script:message }
         $result = Invoke-PortableVM -LauncherPath (Join-Path $stick 'Launcher')
         # The message on this PC's screen may name the folder; the log on the stick may not.
         $result.Message | Should -BeLike '*Ann stick*'
@@ -770,11 +774,13 @@ Describe 'Windows beside the Linux code' {
         Get-PvmErrorCause -ErrorRecord $record | Should -BeExactly 'an error of type IOException'
     }
 
-    It 'keeps the stop on Linux before the stick is looked for' {
+    It 'keeps the stops of another system and of root before the stick is looked for' {
         $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'src\PortableVM.psm1'), [ref]$null, [ref]$null)
         $run = $ast.Find({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Invoke-PortableVM' }, $true).Extent.Text
-        $stop = $run.IndexOf('if (-not $windows) { throw (Get-PvmStopException -Message (Get-PvmOtherSystemMessage)) }')
-        $stop | Should -BeGreaterThan 0
-        $run.IndexOf('$location = Get-PvmStickLocation') | Should -BeGreaterThan $stop
+        $other = $run.IndexOf('if (-not $windows -and -not $linux) { throw (Get-PvmStopException -Message (Get-PvmOtherSystemMessage)) }')
+        $root = $run.IndexOf('if ($root) { throw (Get-PvmStopException -Message (Get-PvmRootMessage)) }')
+        $other | Should -BeGreaterThan 0
+        $root | Should -BeGreaterThan $other
+        $run.IndexOf('$location = Get-PvmStickLocation') | Should -BeGreaterThan $root
     }
 }

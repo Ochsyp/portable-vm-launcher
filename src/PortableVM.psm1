@@ -611,10 +611,23 @@ function Invoke-PvmGetNetworkAdapterName {
 function Invoke-PvmFindProgram {
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][ValidateSet('findmnt', 'lsblk', 'sync', 'stat')][string]$Name)
+    param([Parameter(Mandatory)][ValidateSet('findmnt', 'lsblk', 'sync', 'stat', 'pkexec', 'setfacl')][string]$Name)
     Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
     foreach ($folder in '/usr/bin/', '/bin/') { if ([IO.File]::Exists($folder + $Name)) { return ($folder + $Name) } }
     ''
+}
+
+# Return whether this user may read and write the whole disk $Path on Linux, as the system's own
+# program test tells it. The disk is not opened, since udev looks at a disk again after a write
+# open of it.
+function Invoke-PvmTestDeviceAccess {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][ValidatePattern('\A/dev/[A-Za-z0-9]+\z')][string]$Path)
+    Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
+    $test = @('/usr/bin/test', '/bin/test') | Where-Object { [IO.File]::Exists($_) } | Select-Object -First 1
+    if (-not $test) { throw 'This PC has no program test in /usr/bin or /bin.' }
+    (Invoke-PvmNative -FilePath $test -ArgumentList @('-r', $Path, '-a', '-w', $Path)).ExitCode -eq 0
 }
 
 # Return whether the file or device $Path is there.
@@ -810,13 +823,34 @@ function Get-PvmLockName {
     'Global\PortableVM-Launcher'
 }
 
-# Return the message of a run on a system other than Windows, where the launcher cannot find the
-# stick's disk yet (Get-PvmStickLocation).
+# Return the message of a run on a system other than Windows and Linux, where the launcher cannot
+# find the stick's disk (Get-PvmStickLocation).
 function Get-PvmOtherSystemMessage {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    'On this system the launcher cannot tell yet which disk is the USB stick; so far it starts the VM only on Windows. Nothing was started.'
+    'On this system the launcher cannot tell which disk is the USB stick; it starts the VM on Windows and Linux only. Nothing was started.'
+}
+
+# Return the message of a run as root on Linux. VirtualBox would write the VM's files and its own
+# settings as root's, which the user's next start cannot open.
+function Get-PvmRootMessage {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    'Start the VM as your own user, not with sudo: VirtualBox would keep the VM''s files as root''s, and your next start would fail on them. Nothing was started.'
+}
+
+# Return the effective user ID of this process on Linux, the second number of the Uid line in
+# /proc/self/status, or '' when it cannot be read.
+function Get-PvmEffectiveUserId {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    try { $status = Invoke-PvmReadSystemFile -Path '/proc/self/status' }
+    catch { return '' }
+    if ("$status" -match '(?m)^Uid:[ \t]+\d+[ \t]+(\d+)\b') { return $Matches[1] }
+    ''
 }
 
 # Return the message of a run that finds another run holding the lock, which may be a start
@@ -3564,6 +3598,56 @@ function Get-PvmVirtualBoxStorageProblem {
     Get-PvmMountedStop -Context $Context -Disk $Disk -Program 'VirtualBox'
 }
 
+# Give this user access to the stick's whole disk $Device on Linux, which the VM opens, unless the
+# user has it already: pkexec asks for the administrator password, and setfacl adds the user to
+# the device's ACL. Linux drops that entry when the stick is unplugged, so the password comes once
+# per plug-in. A dry run asks nothing and logs that a start would. Throws a stop when the password
+# was not given, a program is missing or the access is still refused.
+function Grant-PvmDiskAccess {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [Parameter(Mandatory)][string]$Device
+    )
+    # Only a plain whole disk, such as /dev/sdb, gets an entry from root.
+    if ($Device -cnotmatch '\A/dev/[A-Za-z0-9]+\z') { throw "The stick's disk $Device is no plain whole disk below /dev." }
+    if (Invoke-PvmTestDeviceAccess -Path $Device) { return }
+    if ($Context.DryRun) {
+        Write-PvmLog -Path $Context.LogPath -Message 'DRY RUN - would ask for the administrator password, for access to the stick''s disk'
+        return
+    }
+    $pkexec = Invoke-PvmFindProgram -Name 'pkexec'
+    if (-not $pkexec) {
+        throw (Get-PvmStopException -Message 'This PC has no pkexec, which the launcher needs to ask for the administrator password that gives you access to the USB stick''s disk. Install polkit, then start the VM again. Nothing was started.')
+    }
+    $setfacl = Invoke-PvmFindProgram -Name 'setfacl'
+    if (-not $setfacl) {
+        throw (Get-PvmStopException -Message 'This PC has no setfacl, which the launcher needs to give you access to the USB stick''s disk. Install the package acl, then start the VM again. Nothing was started.')
+    }
+    $uid = Get-PvmEffectiveUserId
+    if ($uid -cnotmatch '\A[1-9][0-9]*\z') {
+        throw (Get-PvmStopException -Message 'The launcher cannot tell which user runs it, so it cannot give that user access to the USB stick''s disk. Nothing was started.')
+    }
+    Write-PvmLog -Path $Context.LogPath -Message 'Asking for the administrator password, for access to the stick''s disk until it is unplugged'
+    try { $answer = Invoke-PvmNative -FilePath $pkexec -ArgumentList @($setfacl, '-m', "u:$($uid):rw", $Device) }
+    catch { $answer = [pscustomobject]@{ ExitCode = -1; Output = $_.Exception.Message } }
+    # pkexec ends with 126 when its window was closed and with 127 when it refused or found no agent.
+    if ($answer.ExitCode -eq 126 -or ($answer.ExitCode -eq 127 -and $answer.Output -match 'Not authorized')) {
+        throw (Get-PvmStopException -Message 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.')
+    }
+    if ($answer.ExitCode -eq 127 -and $answer.Output -match 'No authentication agent') {
+        throw (Get-PvmStopException -Message 'No password window could be shown on this PC (no polkit agent). Nothing was started.')
+    }
+    if ($answer.ExitCode -ne 0) {
+        $said = if ($answer.Output) { $answer.Output } else { "pkexec ended with exit code $($answer.ExitCode)" }
+        throw (Get-PvmStopException -Message "The launcher could not give you access to the USB stick's disk:`n`n$said`n`nNothing was started.")
+    }
+    if (-not (Invoke-PvmTestDeviceAccess -Path $Device)) {
+        throw (Get-PvmStopException -Message 'This PC still gives you no access to the USB stick''s disk after the administrator password. Unplug the stick, plug it in again, then start the VM again. Nothing was started.')
+    }
+    Write-PvmLog -Path $Context.LogPath -Message 'Access to the stick''s disk given until it is unplugged'
+}
+
 # Return the message of the stop for a start in $Program, VMware or VirtualBox, when, on Windows,
 # a partition of the stick other than Data is mounted before the Data partition, in the part of the
 # stick the VM uses (Get-PvmMountedVmPartition), or when the partitions cannot be read; on Linux
@@ -3583,8 +3667,7 @@ function Get-PvmMountedStop {
             return (Format-PvmMessage -Names $Context.Names -Values @{ Cause = $open.Problem } -Template 'The launcher cannot tell which partitions of the stick are open on this PC, because {Cause}. Nothing was started.')
         }
         if (-not $open.Uses.Count) { return }
-        return (Format-PvmMessage -Names $Context.Names -Values @{ Uses = ($open.Uses -join ', ') } -Template (
-                'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. Close it, then start {vm} again. Nothing was started.'))
+        return (Format-PvmOpenPartitionMessage -Names $Context.Names -Uses $open.Uses)
     }
     if (-not (Test-PvmWindowsHost)) { return }
     $mounted = Get-PvmMountedVmPartition -Disk $Disk -DataPartitionStart $Context.Settings['DataPartitionStart']
@@ -3597,6 +3680,23 @@ function Get-PvmMountedStop {
     Format-PvmMessage -Names $Context.Names -Values @{ Mounts = ($mounted.Mounts -join ', ') } -Template (
         'Windows has mounted a partition in the part of the stick that {vm} uses ({Mounts})' + $why +
         ' Remove its drive letter or folder path in Disk Management, then start {vm} again. Nothing was started.')
+}
+
+# Return the message of the stop at a partition in the VM's part of the stick that is open on Linux
+# for the $Uses (Get-PvmLinuxVmPartitionUse). A file manager mounts such a partition when it is
+# clicked in its side pane, so a partition that is only mounted gets the steps to close it there.
+function Format-PvmOpenPartitionMessage {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Names,
+        [Parameter(Mandatory)][string[]]$Uses
+    )
+    $close = if (@($Uses).Count -eq 1 -and $Uses[0] -eq 'mounted') {
+        'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.'
+    } else { 'Close it, then start {vm} again.' }
+    Format-PvmMessage -Names $Names -Values @{ Uses = ($Uses -join ', ') } -Template (
+        'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. ' + $close + ' Nothing was started.')
 }
 
 # Return the places, such as E:\, where Windows has mounted a partition of the disk $Disk that
@@ -5536,6 +5636,9 @@ function Invoke-PvmVirtualBox {
         ) | Where-Object { $null -ne $_ })
     # The record comes before the first write, so that the other system learns of this start even
     # when the launcher ends before it watches the VM; one that cannot be written stops the start.
+    # On Linux the user gives the stick's disk to the VM with the administrator password, after every
+    # check and before the record and the first write.
+    if ($linux) { Grant-PvmDiskAccess -Context $Context -Device $Drive }
     if (-not $Context.DryRun) { Write-PvmVirtualBoxRecord -Context $Context -Version $version }
     $writing = ''
     try { foreach ($change in $changes) { $writing = $change.Path; Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun } }
@@ -6196,12 +6299,18 @@ function Invoke-PortableVM {
         # lines, as every run begins with them.
         $admin = $false
         $setupError = $null
-        # The rights check and the lock exist on Windows only so far, and the rights check throws
-        # elsewhere, so another system stops after the start and version lines with a plain message.
+        # On Windows the launcher runs with administrator rights. On Linux it runs as the user, who
+        # gives the stick's disk to the VM with the administrator password once per plug-in
+        # (Grant-PvmDiskAccess); as root, VirtualBox would keep the VM's files as root's. The rights
+        # check throws on another system, which stops after the start and version lines with a
+        # plain message.
         $windows = Test-PvmWindowsHost
+        $linux = -not $windows -and (Test-PvmLinuxHost)
+        $root = $false
         try {
             if ($windows) { $admin = Invoke-PvmTestAdministrator }
-            if ($admin) {
+            if ($linux) { $root = (Get-PvmEffectiveUserId) -eq '0' }
+            if ($admin -or ($linux -and -not $root)) {
                 $lock = Invoke-PvmEnterLock -Name (Get-PvmLockName)
                 $owned = $lock.State -ne 'Busy'
             }
@@ -6225,8 +6334,9 @@ function Invoke-PortableVM {
             Write-PvmLog -Path $paths.Log -Message 'Note: an earlier run of the launcher ended without releasing its lock; this run took the lock over.'
         }
         if ($null -ne $setupError) { throw $setupError }
-        if (-not $windows) { throw (Get-PvmStopException -Message (Get-PvmOtherSystemMessage)) }
-        if (-not $admin) {
+        if (-not $windows -and -not $linux) { throw (Get-PvmStopException -Message (Get-PvmOtherSystemMessage)) }
+        if ($root) { throw (Get-PvmStopException -Message (Get-PvmRootMessage)) }
+        if ($windows -and -not $admin) {
             $rights = if ($DryRun) {
                 'A dry run needs administrator rights, as a real start has them, so that its checks see what a real start sees. Run it from an elevated PowerShell. Nothing was started.'
             } else {
@@ -6238,6 +6348,16 @@ function Invoke-PortableVM {
         $problem = Get-PvmLogProblem
         if ($problem) {
             $logStop = $true
+            # Linux opens an NTFS Data part read-only when Windows or a pulled stick left it open,
+            # which its own stop names better than the log's.
+            if ($linux) {
+                $readOnly = $null
+                try {
+                    $place = Get-PvmStickLocation -LauncherPath $LauncherPath -Root $paths.Root
+                    if ($null -ne $place) { $readOnly = Get-PvmReadOnlyStop -Location $place -Names $context.Names }
+                } catch { Write-Verbose 'The place of the stick could not be told; the log''s own stop stays.' }
+                if ($readOnly) { throw (Get-PvmStopException -Message $readOnly) }
+            }
             throw (Get-PvmStopException -Message "The launcher cannot write its log, LauncherData\logs\launcher.log, because $(Format-PvmBecause -Cause $problem). Nothing was started.")
         }
 

@@ -286,7 +286,18 @@ All notable changes to this project are listed here. The format follows
   version once per start, and one that cannot tell it stops nothing. On Linux a VM list of its own
   that is not UTF-8 text stops before any write; a `VirtualBox.xml` that cannot be read is named as
   such in the message; and a user named like one of VirtualBox's VM states keeps that state in the
-  log. The launcher still starts nothing on Linux.
+  log.
+- The start on Linux, the second part of that step. `Start VM.desktop`, beside `Start VM.cmd`,
+  starts the same script from the folder it is in. On Linux the launcher runs as the user, takes
+  the same lock, and stops a run as root, since VirtualBox would keep the VM's files as root's.
+  After every check and before the first write it asks once per plug-in for the administrator
+  password, through pkexec, which gives the user access to the stick's whole disk with setfacl
+  until the stick is unplugged; nothing is installed on the PC, and a dry run asks nothing. A Data
+  part that Linux opened read-only is named before the log's own stop. The script shows its
+  messages and questions with zenity, or else xmessage, No by default, and keeps the stick's
+  folder, the home folder and devices out of its log lines as the module does. The stop for an
+  open partition of the VM says how to close it in the file manager and that Data is the one to
+  open. A system other than Windows and Linux still stops with a plain message.
 
 ### Changed
 

@@ -53,6 +53,7 @@ BeforeAll {
         $script:log = Join-Path $script:stickRoot 'LauncherData\logs\launcher.log'
         $script:DryRun = $false
         $script:AskingForRights = $false
+        $script:OnWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
     }
 
     # Return the messages of the log, without their prefixes.
@@ -447,5 +448,96 @@ Describe 'The launcher run' -Tag 'WindowsOnly' {
         Mock Invoke-PortableVM { [pscustomobject]@{ ExitCode = 0; Message = ''; Icon = ''; Caption = 'Portable VM' } }
         $null = Invoke-Launcher
         $env:PVM_TEST | Should -BeExactly '1'
+    }
+}
+
+Describe 'The script on Linux' {
+    BeforeEach {
+        Mock Write-Host {}
+        Initialize-TestStick
+        $script:OnWindows = $false
+        $script:have = @('/usr/bin/zenity', '/usr/bin/xmessage')
+        Mock Test-ProgramFile { $script:have -ccontains $Path }
+        $script:exit = 0
+        $script:calls = @()
+        Mock Invoke-DialogProgram { $script:calls += , @(@($Path) + $Arguments); $script:exit }
+    }
+
+    It 'asks for no administrator rights and checks no lock before the module' {
+        Mock Test-Administrator { throw 'Windows only' }
+        Mock Test-LockHeld { throw 'Windows only' }
+        Invoke-RightsRequest | Should -BeNullOrEmpty
+        $script:AskingForRights | Should -BeFalse
+        $script:log | Should -Not -Exist
+    }
+
+    It 'shows a message with zenity, as text and not as markup: <Icon>' -ForEach @(
+        @{ Icon = 'Error'; Kind = '--error' }, @{ Icon = 'Warning'; Kind = '--warning' }, @{ Icon = 'Information'; Kind = '--info' }
+    ) {
+        Show-Dialog -Message "a <b> & c`nd" -Icon $Icon -Caption 'Test VM'
+        $script:calls.Count | Should -Be 1
+        $script:calls[0] | Should -BeExactly @('/usr/bin/zenity', $Kind, '--no-markup', '--title', 'Test VM', '--text', "a <b> & c`nd")
+    }
+
+    It 'shows a message with xmessage when zenity is missing, and on the console when both are' {
+        $script:have = @('/bin/xmessage')
+        Show-Dialog -Message 'm' -Icon 'Error' -Caption ''
+        $script:calls[0] | Should -BeExactly @('/bin/xmessage', '-center', '-title', 'Portable VM', '-buttons', 'OK:0', '-default', 'OK', 'm')
+        $script:have = @()
+        { Show-Dialog -Message 'm' -Icon 'Error' -Caption 'c' } | Should -Not -Throw
+        $script:calls.Count | Should -Be 1
+        Should -Invoke Write-Host -ParameterFilter { "$Object" -ceq 'c: m' }
+    }
+
+    It 'asks with zenity, No by default, and takes only its Yes: exit <Exit>' -ForEach @(@{ Exit = 0; Yes = $true }, @{ Exit = 1; Yes = $false }, @{ Exit = 5; Yes = $false }) {
+        $script:exit = $Exit
+        Show-Question -Message 'Resume?' -Caption 'Test VM' | Should -Be $Yes
+        $script:calls[0] | Should -BeExactly @('/usr/bin/zenity', '--question', '--default-cancel', '--no-markup', '--title', 'Test VM', '--text', 'Resume?')
+    }
+
+    It 'asks with xmessage when zenity is missing, No first and by default: exit <Exit>' -ForEach @(@{ Exit = 0; Yes = $true }, @{ Exit = 1; Yes = $false }) {
+        $script:have = @('/usr/bin/xmessage')
+        $script:exit = $Exit
+        Show-Question -Message 'Resume?' -Caption '' | Should -Be $Yes
+        $script:calls[0] | Should -BeExactly @('/usr/bin/xmessage', '-center', '-title', 'Portable VM', '-buttons', 'No:1,Yes:0', '-default', 'No', 'Resume?')
+    }
+
+    It 'takes No when no program can ask' {
+        $script:have = @()
+        Show-Question -Message 'Resume?' -Caption 'c' | Should -BeFalse
+        $script:calls.Count | Should -Be 0
+    }
+
+    It 'takes the dialog programs from /usr/bin and /bin only' {
+        $script:have = @('/usr/local/bin/zenity', '/bin/zenity')
+        Find-DialogProgram -Name 'zenity' | Should -BeExactly '/bin/zenity'
+        $script:have = @('/usr/local/bin/zenity', '/opt/x/zenity')
+        Find-DialogProgram -Name 'zenity' | Should -BeExactly ''
+    }
+
+    It 'keeps the stick''s folder, the home folder and devices out of its log lines, as the module does' {
+        $stick = Split-Path $script:Here
+        $profileFolder = [Environment]::GetFolderPath('UserProfile')
+        $message = "Could not find file '$stick/Launcher/x.psm1'; $profileFolder/y, /dev/sdq3 and /media/other/DATA/z."
+        $null = Add-LogLine -Message $message
+        $logged = ([IO.File]::ReadAllText($script:log) -replace '^.*?  ', '').TrimEnd()
+        Mock -ModuleName PortableVM Test-PvmWindowsHost { $false }
+        Mock -ModuleName PortableVM Test-PvmLinuxHost { $true }
+        Mock -ModuleName PortableVM Get-PvmUserName { [Environment]::UserName }
+        $expected = InModuleScope PortableVM -Parameters @{ Stick = $stick; HomeFolder = $profileFolder; Message = $message } {
+            param($Stick, $HomeFolder, $Message)
+            $script:PvmLogPlace = @()
+            Add-PvmLogPlace -Text $Stick -Name '<stick>'
+            Add-PvmLogPlace -Text $HomeFolder -Name '<home>'
+            try { Hide-PvmLogPlace -Message $Message } finally { $script:PvmLogPlace = @() }
+        }
+        $logged | Should -BeExactly $expected
+        $logged | Should -Match ([regex]::Escape("'<stick>/Launcher/x.psm1'"))
+        $logged | Should -Match '<device> and <mounts>'
+    }
+
+    It 'leaves its log lines on Windows as they are' {
+        $script:OnWindows = $true
+        Hide-LogPlace -Message '/dev/sdq C:\x' | Should -BeExactly '/dev/sdq C:\x'
     }
 }
