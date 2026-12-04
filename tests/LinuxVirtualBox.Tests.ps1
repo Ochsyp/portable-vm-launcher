@@ -695,9 +695,11 @@ Describe 'A VirtualBox start on Linux' {
                 'showvminfo' { [pscustomobject]@{ ExitCode = 0; Output = "VMState=`"poweroff`"" } }
                 'startvm' { $script:order += 'start'; [pscustomobject]$script:started }
                 '--version' { [pscustomobject]@{ ExitCode = 0; Output = '7.2.20_Debianr175154' } }
+                'registervm' { [pscustomobject]@{ ExitCode = 0; Output = '' } }
             }
         }
-        # The stick's path in VirtualBox's files is the next part; its function is mocked here, and needs a letter.
+        # Linux keeps its own VM list, in a VirtualBox home beside Windows' (VirtualBoxFiles.Tests.ps1).
+        $script:linuxList = Join-Path $script:folder 'VirtualBox-linux/VirtualBox.xml'
         $script:context = [pscustomobject]@{
             Root = $script:folder; Backups = (Join-Path $script:folder 'b'); LogPath = $script:log; Names = $script:names; DryRun = $false; WouldStop = ''; StickDisk = [pscustomobject]@{ Number = 'sdq' }
             Settings = @{ VmSizing = 'Off'; VirtualBoxVbox = 'VirtualBox\a.vbox'; VirtualBoxHome = 'VirtualBox' }; Location = [pscustomobject]@{ Path = $script:folder; Letter = 'Z' }
@@ -713,12 +715,13 @@ Describe 'A VirtualBox start on Linux' {
         $script:order | Should -BeExactly @('write', 'start', 'watch')
     }
 
-    It 'stops by a setting in VirtualBox.xml as the start would leave it' {
-        [IO.File]::WriteAllText((Join-Path $script:folder 'VirtualBox/VirtualBox.xml'), '<VirtualBox><Global><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="17179869184"/></ExtraData></Global></VirtualBox>')
+    It 'stops by a setting in Linux''s VirtualBox.xml as the start would leave it' {
+        $null = New-Item -ItemType Directory -Path (Split-Path $script:linuxList) -Force
+        [IO.File]::WriteAllText($script:linuxList, '<VirtualBox><Global><ExtraData><ExtraDataItem name="VBoxInternal/RamSize" value="17179869184"/></ExtraData></Global></VirtualBox>')
         Get-TestStop $script:run | Should -BeLike 'The setting VBoxInternal/RamSize in VirtualBox''s files*'
         $script:order | Should -BeNullOrEmpty
         # The change of that file counts, when there is one.
-        Mock -ModuleName PortableVM Get-PvmDriveLetterChange { [pscustomobject]@{ Path = $Path; New = [Text.Encoding]::UTF8.GetBytes('<VirtualBox/>') } } -ParameterFilter { $Path -like '*VirtualBox.xml' }
+        Mock -ModuleName PortableVM Add-PvmStickPathChange { [pscustomobject]@{ Path = $Path; New = [Text.Encoding]::UTF8.GetBytes('<VirtualBox/>') } } -ParameterFilter { $Path -like '*VirtualBox.xml' }
         & $script:run | Should -BeExactly 'Started'
     }
 
@@ -773,7 +776,8 @@ Describe 'A VirtualBox start on Linux' {
         $script:context.VirtualBoxState.State = $State
         $script:context.Settings['SavedStatePolicy'] = 'Ask'
         Mock -ModuleName PortableVM Confirm-PvmResume {}
-        $xml = Join-Path $script:folder 'VirtualBox/VirtualBox.xml'
+        $xml = $script:linuxList
+        $null = New-Item -ItemType Directory -Path (Split-Path $xml) -Force
         [IO.File]::WriteAllText($xml, '')
         & $script:run | Should -BeExactly 'Started'
         $script:order = @()
