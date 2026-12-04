@@ -586,6 +586,19 @@ function Invoke-PvmNative {
     [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($output -join "`n").Trim() }
 }
 
+# Return the names of this PC's network adapters as VirtualBox names them for a bridged or
+# host-only adapter: on Linux the interface's name, on Windows its description.
+function Invoke-PvmGetNetworkAdapterName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    Assert-PvmNotUnderTest -Name $MyInvocation.MyCommand.Name
+    $linux = Test-PvmLinuxHost
+    foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($linux) { $adapter.Name } else { $adapter.Description }
+    }
+}
+
 # Return the path of the Linux program $Name in one of the system's own folders, or '' when it is
 # in none. The search path is not asked, since a folder of the user could come first there.
 function Invoke-PvmFindProgram {
@@ -3622,7 +3635,7 @@ function Get-PvmWrittenPath {
         @{ Kind = 'Vmx'; Path = (Join-PvmStickPath -Root $Context.Root -Path $settings['VMwareVmx']); Suffix = '.launcher-backup' }
         @{ Kind = 'VMwareDisk'; Path = $vmFiles.VMwareDisk; Suffix = '.orig' }
         @{ Kind = 'Vbox'; Path = (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox']); Suffix = '.launcher-backup' }
-        @{ Kind = 'VirtualBoxXml'; Path = (Join-Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome']) 'VirtualBox.xml'); Suffix = '.launcher-backup' }
+        @{ Kind = 'VirtualBoxXml'; Path = (Join-Path (Get-PvmVirtualBoxHome -Context $Context) 'VirtualBox.xml'); Suffix = '.launcher-backup' }
         @{ Kind = 'VirtualBoxDisk'; Path = $vmFiles.VirtualBoxDisk; Suffix = '.orig' }
     )
     foreach ($file in $files) {
@@ -4319,6 +4332,417 @@ function Add-PvmVirtualBoxSizeChange {
     }
 }
 
+# --- VirtualBox files on Windows and Linux ----------------------------------------------------
+# Windows and Linux share the VM's .vbox on the stick, and each keeps a VM list of its own in a
+# VirtualBox home of its own: Windows the settings' VirtualBoxHome, Linux the folder beside it
+# with -linux added, since Linux VirtualBox cannot open a list that Windows wrote. A start moves
+# the paths into the stick folder that the other system wrote in the .vbox to this system's form,
+# checks that its own list names the .vbox of the settings, and stops, before it writes a file, at
+# a state that the other system saved, at another main version of VirtualBox than the other
+# system started the VM with last, and at a network adapter that this PC lacks.
+
+# Return the word for this system in VirtualBox's files: 'linux' or 'windows'.
+function Get-PvmThisSystem {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    if (Test-PvmLinuxHost) { 'linux' } else { 'windows' }
+}
+
+# Return the name of the system with the word $Word ('windows', 'linux') as a message says it, or
+# '' for another word.
+function Get-PvmSystemName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()][string]$Word)
+    switch -CaseSensitive ($Word) { 'windows' { 'Windows' } 'linux' { 'Linux' } default { '' } }
+}
+
+# Return the VirtualBox home of this system, or of $System ('Windows', 'Linux'), for the settings
+# of $Context: VirtualBoxHome below the stick folder, and on Linux that folder's name with -linux.
+function Get-PvmVirtualBoxHome {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [ValidateSet('', 'Windows', 'Linux')][string]$System = ''
+    )
+    $linux = if ($System) { $System -eq 'Linux' } else { Test-PvmLinuxHost }
+    $setting = [string]$Context.Settings['VirtualBoxHome']
+    if ($linux) { $setting = $setting.TrimEnd('\', '/') + '-linux' }
+    Join-PvmStickPath -Root $Context.Root -Path $setting
+}
+
+# Return whether the path $Path is written as on Windows: a drive letter and a colon first.
+function Test-PvmWindowsForm {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowEmptyString()][string]$Path)
+    $Path -match '\A[A-Za-z]:'
+}
+
+# Return $Text with the characters that XML writes otherwise in a quoted value written as XML does.
+function ConvertTo-PvmXmlValue {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()][string]$Text)
+    $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('"', '&quot;')
+}
+
+# Return the XML text $Text with each quoted path into the stick folder $From, or that folder
+# itself, moved into the stick folder $To, as the system of $To writes it. Each folder is spelled
+# as on Windows (a drive letter first, such as E:\PVM or E: at a drive root) or as on Linux (a
+# full path from /). A Windows folder matches in any case and with \ or / between its names; the
+# rest of the path takes the separator of $To's system. Paths elsewhere stay as they are.
+function ConvertTo-PvmStickPathText {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][string]$From,
+        [Parameter(Mandatory)][string]$To
+    )
+    $fromWindows = Test-PvmWindowsForm -Path $From
+    $toWindows = Test-PvmWindowsForm -Path $To
+    [char[]]$separators = '/'.ToCharArray()
+    if ($fromWindows) { $separators = '\/'.ToCharArray() }
+    $names = @($From.Split($separators, [StringSplitOptions]::RemoveEmptyEntries))
+    if (-not $names.Count) { return $Text }
+    $separator = if ($fromWindows) { '[\\/]' } else { '/' }
+    $prefix = (@($names | ForEach-Object { [regex]::Escape((ConvertTo-PvmXmlValue -Text $_)) }) -join $separator)
+    if (-not $fromWindows) { $prefix = '/' + $prefix }
+    $options = if ($fromWindows) { [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant' } else { [Text.RegularExpressions.RegexOptions]'CultureInvariant' }
+    $target = if ($toWindows) { $To.Replace('/', '\').TrimEnd('\') } else { $To.TrimEnd('/') }
+    $quoted = '"' + (ConvertTo-PvmXmlValue -Text $target)
+    $evaluator = [Text.RegularExpressions.MatchEvaluator] {
+        param($match)
+        $rest = $match.Groups['rest'].Value
+        if ($toWindows) { $rest = $rest.Replace('/', '\') } elseif ($fromWindows) { $rest = $rest.Replace('\', '/') }
+        $quoted + $rest + '"'
+    }
+    [regex]::Replace($Text, '"' + $prefix + '(?<rest>(?:' + $separator + '[^"]*)?)"', $evaluator, $options)
+}
+
+# Return the change $Change of the VirtualBox file $Path (or $null) with the paths into the
+# stick folder $From moved into the stick folder $To (ConvertTo-PvmStickPathText), as one write
+# with the copies $BackupPath and $PreviousPath, or $Change as it is when nothing moves or $From
+# is '', after logging to $LogPath that they moved. The file is read as strict UTF-8, and every
+# other byte stays. Stops, before any file changes, at a cut-off write of the file or its copies,
+# at a file that is not UTF-8, at a file it may not rewrite, and when the moved paths would not
+# come back byte for byte on the other system.
+function Add-PvmStickPathChange {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [AllowNull()]$Change,
+        [AllowEmptyString()][string]$From = '',
+        [Parameter(Mandatory)][string]$To,
+        [Parameter(Mandatory)][string]$BackupPath,
+        [Parameter(Mandatory)][string]$PreviousPath,
+        [Parameter(Mandatory)][string]$LogPath
+    )
+    if (-not $From) { return $Change }
+    if ($null -eq $Change) {
+        Assert-PvmNoLeftover -Paths $Path, $BackupPath
+        $problem = Get-PvmCopyLeftoverProblem -Path $PreviousPath -Of $Path
+        if ($problem) { throw (Get-PvmStopException -Message "$problem Nothing was started.") }
+        if (-not [IO.File]::Exists($Path)) { return $Change }
+        $bytes = [IO.File]::ReadAllBytes($Path)
+    } else {
+        $bytes = $Change.New
+    }
+    $strict = New-Object System.Text.UTF8Encoding $false, $true
+    try { $text = $strict.GetString($bytes) }
+    catch { throw (Get-PvmStopException -Message "$Path is not UTF-8 text, as VirtualBox writes it, so the launcher does not change its paths. Nothing was started.") }
+    $new = ConvertTo-PvmStickPathText -Text $text -From $From -To $To
+    if ($new -ceq $text) { return $Change }
+    if ((ConvertTo-PvmStickPathText -Text $new -From $To -To $From) -cne $text) {
+        throw (Get-PvmStopException -Message "The paths into the stick folder in $Path would not come back as they are written when the stick is used on the other system again, so the launcher leaves the file as it is. Nothing was started.")
+    }
+    Write-PvmLog -Path $LogPath -Message "$([IO.Path]::GetFileName($Path)): paths moved to this system's stick folder"
+    if ($null -ne $Change) {
+        $Change.New = $strict.GetBytes($new)
+        $Change.Action = "$($Change.Action), and move the stick folder's paths to this system"
+        return $Change
+    }
+    Assert-PvmRewritable -Path $Path
+    if ([IO.File]::Exists($PreviousPath)) { Assert-PvmRewritable -Path $PreviousPath }
+    [pscustomobject]@{
+        Path = $Path; Old = $bytes; New = $strict.GetBytes($new); FirstBackup = $BackupPath; PreviousBackup = $PreviousPath
+        Disarm = $false; Action = 'Move the stick folder''s paths to this system'
+    }
+}
+
+# Return the .vbox paths that the entries for the VM $Uuid (with or without braces, in any case)
+# in the VM list $Bytes (VirtualBox.xml, or $null) name, as written there; none for a list that
+# is not UTF-8.
+function Get-PvmListEntry {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()][byte[]]$Bytes,
+        [Parameter(Mandatory)][string]$Uuid
+    )
+    if ($null -eq $Bytes) { return }
+    try { $text = (New-Object System.Text.UTF8Encoding $false, $true).GetString($Bytes) } catch { return }
+    $want = $Uuid.Trim('{', '}')
+    foreach ($tag in [regex]::Matches($text, '<MachineEntry\b[^>]*>')) {
+        $id = [regex]::Match($tag.Value, '\suuid\s*=\s*"\{?([^"}]*)\}?"')
+        $src = [regex]::Match($tag.Value, '\ssrc\s*=\s*"([^"]*)"')
+        if ($id.Success -and $src.Success -and [string]::Equals($id.Groups[1].Value, $want, [StringComparison]::OrdinalIgnoreCase)) {
+            [Net.WebUtility]::HtmlDecode($src.Groups[1].Value)
+        }
+    }
+}
+
+# Return the stick folder as the VM list $Bytes spells it in its one entry for the VM $Uuid: that
+# entry's full path without the .vbox setting $Vbox at its end, which on Windows matches in any
+# case and with \ or / between names. Returns '' for a list without one such entry, or whose
+# entry is relative or names another file.
+function Get-PvmListStickFolder {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()][byte[]]$Bytes,
+        [Parameter(Mandatory)][string]$Uuid,
+        [Parameter(Mandatory)][string]$Vbox
+    )
+    $entries = @(Get-PvmListEntry -Bytes $Bytes -Uuid $Uuid)
+    if ($entries.Count -ne 1) { return '' }
+    $src = $entries[0]
+    $names = @($Vbox.Split([char[]]'\/', [StringSplitOptions]::RemoveEmptyEntries))
+    if (Test-PvmWindowsForm -Path $src) {
+        $match = [regex]::Match($src, '[\\/]' + (@($names | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]') + '\z', [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant')
+        if ($match.Success) { return $src.Substring(0, $match.Index) }
+        return ''
+    }
+    $suffix = '/' + ($names -join '/')
+    if ($src.StartsWith('/') -and $src.Length -gt $suffix.Length -and $src.EndsWith($suffix, [StringComparison]::Ordinal)) { return $src.Substring(0, $src.Length - $suffix.Length) }
+    ''
+}
+
+# Return the stop message when the VM list $Bytes, as the start would leave it, names another
+# .vbox for the VM than the settings of $Context, at the stick folder as this system spells it
+# ($Context.Location), or names the VM more than once; else ''. VirtualBox starts the VM with the
+# file its list names. A list without the VM is left to the start, which stops at it on Windows
+# and adds the VM on Linux.
+function Get-PvmVmListStop {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [AllowNull()][byte[]]$Bytes
+    )
+    $entries = @(Get-PvmListEntry -Bytes $Bytes -Uuid $Context.VmFiles.VirtualBoxVmUuid)
+    if (-not $entries.Count) { return '' }
+    $names = $Context.Names
+    if ($entries.Count -gt 1) {
+        return (Format-PvmMessage -Names $names -Values @{ Count = $entries.Count } -Template (
+                'VirtualBox''s VM list on the stick (VirtualBox.xml) names {vm} {Count} times, so the launcher cannot tell which .vbox file VirtualBox would use. ' +
+                'Remove the extra entries in VirtualBox, then start {vm} again. Nothing was started.'))
+    }
+    $vbox = [string]$Context.Settings['VirtualBoxVbox']
+    $same = if (Test-PvmLinuxHost) {
+        [string]::Equals($entries[0], $Context.Location.Path.TrimEnd('/') + '/' + $vbox.Replace('\', '/'), [StringComparison]::Ordinal)
+    } else {
+        [string]::Equals($entries[0].Replace('/', '\'), $Context.Location.Path.TrimEnd('\', '/') + '\' + $vbox.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase)
+    }
+    if ($same) { return '' }
+    Format-PvmMessage -Names $names -Template (
+        'VirtualBox''s VM list on the stick (VirtualBox.xml) names another .vbox file for {vm} than VirtualBoxVbox in settings.psd1 does, so VirtualBox would start {vm} with that file''s settings. ' +
+        'Set VirtualBoxVbox to the file that VirtualBox uses, or remove {vm} from VirtualBox''s list and add the file of the settings again; then start {vm} again. Nothing was started.')
+}
+
+# Return the word of the system that wrote the .vbox $Bytes last, as the version of its VirtualBox
+# element ends ('windows', 'linux' and so on, in lower case), or '' when it does not say.
+function Get-PvmVboxSystem {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][byte[]]$Bytes)
+    if ($null -eq $Bytes -or -not $Bytes.Length) { return '' }
+    $text = [Text.Encoding]::UTF8.GetString($Bytes, 0, [Math]::Min($Bytes.Length, 4096))
+    $tag = [regex]::Match($text, '<VirtualBox\b[^>]*>')
+    $word = [regex]::Match($tag.Value, '\sversion\s*=\s*"[^"]*-([A-Za-z0-9_]+)"')
+    if ($word.Success) { $word.Groups[1].Value.ToLowerInvariant() } else { '' }
+}
+
+# Return the stop message when the .vbox $Bytes, which holds a saved state, was written last by
+# VirtualBox on another system than this one, else ''. VirtualBox refuses a state saved on the
+# other system and keeps it as aborted-saved until it is discarded, so the start stops before it
+# asks VirtualBox.
+function Get-PvmSavedElsewhereStop {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [AllowNull()][byte[]]$Bytes
+    )
+    $word = Get-PvmVboxSystem -Bytes $Bytes
+    $here = Get-PvmThisSystem
+    if (-not $word -or $word -ceq $here) { return '' }
+    $other = Get-PvmSystemName -Word $word
+    $on = if ($other) { "on $other" } else { 'on another system' }
+    Format-PvmMessage -Names $Context.Names -Values @{ On = $on; This = (Get-PvmSystemName -Word $here) } -Template (
+        '{VM} has a state saved by VirtualBox {On}, which VirtualBox on {This} cannot resume: it would refuse the state and keep it until it is discarded. ' +
+        'Resume {vm} {On}, or discard the saved state, which loses what {guest} had not saved; then start {vm} again. Nothing was started.')
+}
+
+# Return the main version (the first two numbers, such as 7.2) of VirtualBox from the output
+# $Text of VBoxManage --version, its last line that is a version, as Windows (7.2.22r175245) and a
+# Linux package (7.2.20_Debianr175154) write it; or '' when no line is one.
+function Get-PvmVirtualBoxMainVersion {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()][string]$Text = '')
+    $found = ''
+    foreach ($line in ($Text -split "`r?`n")) {
+        $match = [regex]::Match($line.Trim(), '\A(\d+)\.(\d+)(?:\.\d+\S*)?\z')
+        if ($match.Success) { $found = "$($match.Groups[1].Value).$($match.Groups[2].Value)" }
+    }
+    $found
+}
+
+# Return where the launcher records which system started the VM last in VirtualBox, and with
+# which main version: LauncherData\state\virtualbox.txt.
+function Get-PvmVirtualBoxRecordPath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][pscustomobject]$Context)
+    Join-PvmStickPath -Root $Context.Root -Path 'LauncherData\state\virtualbox.txt'
+}
+
+# Return the record $Path (Get-PvmVirtualBoxRecordPath): State 'Read' with its System ('windows',
+# 'linux') and Version, 'Missing', or 'Damaged' for anything but one such line.
+function Read-PvmVirtualBoxRecord {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Path)
+    $none = [pscustomobject]@{ State = 'Damaged'; System = ''; Version = '' }
+    if (-not [IO.File]::Exists($Path)) {
+        if (-not [IO.Directory]::Exists($Path)) { $none.State = 'Missing' }
+        return $none
+    }
+    try { $text = [IO.File]::ReadAllText($Path) } catch { return $none }
+    $match = [regex]::Match($text, '\A(windows|linux) (\d+\.\d+)(?:\r?\n)?\z')
+    if (-not $match.Success) { return $none }
+    [pscustomobject]@{ State = 'Read'; System = $match.Groups[1].Value; Version = $match.Groups[2].Value }
+}
+
+# Return the stop message when VirtualBox's main version here, $Version, differs from the one the
+# other system started the VM with last, as the record $Record says (Read-PvmVirtualBoxRecord),
+# else ''. A newer VirtualBox may write the VM's files in a form an older one cannot read, so both
+# systems stop until both have the same main version; an update on the system that started the VM
+# last goes on. Without a version or a record that can be read, a start goes on.
+function Get-PvmVersionStop {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [AllowEmptyString()][string]$Version = '',
+        [Parameter(Mandatory)][pscustomobject]$Record
+    )
+    if (-not $Version -or $Record.State -ne 'Read' -or $Record.System -ceq (Get-PvmThisSystem) -or $Record.Version -eq $Version) { return '' }
+    $advice = if ([version]$Version -gt [version]$Record.Version) { 'Update VirtualBox on {Other} to {Version} and start {vm} there once; then it starts here too.' }
+    else { 'Update VirtualBox on this PC to {Old}, then start {vm} again.' }
+    Format-PvmMessage -Names $Context.Names -Values @{ Version = $Version; Other = (Get-PvmSystemName -Word $Record.System); Old = $Record.Version } -Template (
+        'VirtualBox on this PC is version {Version}, but {vm} was last started on {Other} with VirtualBox {Old}. ' +
+        'Both systems need the same main version of VirtualBox, so that neither writes {vm}''s files in a form the other cannot read. ' + $advice + ' Nothing was started.')
+}
+
+# Record that this system started the VM with VirtualBox's main version $Version, by a safe write
+# (Write-PvmFile) of the record (Get-PvmVirtualBoxRecordPath), unless it says so already or the
+# version is unknown. The VM runs by then, so a write that fails is logged to $Context.LogPath and
+# the start goes on.
+function Write-PvmVirtualBoxRecord {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [AllowEmptyString()][string]$Version = ''
+    )
+    if (-not $Version) { return }
+    $path = Get-PvmVirtualBoxRecordPath -Context $Context
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$(Get-PvmThisSystem) $Version`n")
+    try {
+        if ([IO.File]::Exists($path)) {
+            $old = [IO.File]::ReadAllBytes($path)
+            if (Test-PvmSameContent -Left $old -Right $bytes) { return }
+            $null = Write-PvmFile -Path $path -Bytes $bytes -Expected $old
+        } else {
+            $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+            $null = Write-PvmFile -Path $path -Bytes $bytes
+        }
+    } catch {
+        Write-PvmLog -Path $Context.LogPath -Message "Could not record which VirtualBox started the VM: $($_.Exception.Message)"
+    }
+}
+
+# Return the network adapters of the VM in the .vbox $Bytes that need an adapter of the PC: each
+# enabled adapter of the VM's own hardware (not a snapshot's) that is bridged or host-only, with
+# its Number as VirtualBox shows it (slot + 1), its Kind ('bridged', 'host-only') and the Name of
+# the PC's adapter. None for a .vbox that is missing or no XML.
+function Get-PvmVboxNetworkNeed {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([AllowNull()][byte[]]$Bytes)
+    if ($null -eq $Bytes -or -not $Bytes.Length) { return }
+    $readerSettings = New-Object System.Xml.XmlReaderSettings
+    $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+    try {
+        $text = (New-Object System.Text.UTF8Encoding $false, $true).GetString($Bytes).TrimStart([char]0xFEFF)
+        $reader = [System.Xml.XmlReader]::Create([System.IO.StringReader]::new($text), $readerSettings)
+        try {
+            $document = New-Object System.Xml.XmlDocument
+            $document.Load($reader)
+        } finally {
+            $reader.Close()
+        }
+    } catch { return }
+    $kinds = @{ BridgedInterface = 'bridged'; HostOnlyInterface = 'host-only' }
+    $found = foreach ($machine in @($document.DocumentElement.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -ceq 'Machine' })) {
+        foreach ($hardware in @($machine.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -ceq 'Hardware' })) {
+            foreach ($network in @($hardware.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -ceq 'Network' })) {
+                foreach ($adapter in @($network.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -ceq 'Adapter' })) {
+                    if ($adapter.GetAttribute('enabled') -cne 'true') { continue }
+                    $attachment = @($adapter.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -cne 'DisabledModes' } | Select-Object -First 1)
+                    if (-not $attachment.Count -or -not $kinds.ContainsKey($attachment[0].LocalName)) { continue }
+                    $name = $attachment[0].GetAttribute('name')
+                    $slot = 0
+                    if (-not $name -or -not [int]::TryParse($adapter.GetAttribute('slot'), [ref]$slot)) { continue }
+                    [pscustomobject]@{ Number = $slot + 1; Kind = $kinds[$attachment[0].LocalName]; Name = $name }
+                }
+            }
+        }
+    }
+    @($found) | Sort-Object -Property Number
+}
+
+# Return the stop message when an adapter of the VM in the .vbox $Bytes is bridged to or uses a
+# host-only adapter of the PC (Get-PvmVboxNetworkNeed) that this PC lacks
+# (Invoke-PvmGetNetworkAdapterName, which names compare with on Linux exactly, on Windows in any
+# case), naming each one, else ''. VirtualBox would refuse the start with VERR_INTERNAL_ERROR and
+# name only the first. When this PC's adapters cannot be read, a start goes on.
+function Get-PvmAdapterStop {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Context,
+        [AllowNull()][byte[]]$Bytes
+    )
+    $need = @(Get-PvmVboxNetworkNeed -Bytes $Bytes)
+    if (-not $need.Count) { return '' }
+    try { $have = @(Invoke-PvmGetNetworkAdapterName) } catch { return '' }
+    $comparison = if (Test-PvmLinuxHost) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $sentences = foreach ($adapter in $need) {
+        if (@($have | Where-Object { [string]::Equals("$_", $adapter.Name, $comparison) }).Count) { continue }
+        $template = if ($adapter.Kind -eq 'bridged') { 'Network adapter {Number} of {vm} is bridged to "{Name}", which this PC does not have.' }
+        else { 'Network adapter {Number} of {vm} uses the host-only adapter "{Name}", which this PC does not have.' }
+        Format-PvmMessage -Names $Context.Names -Template $template -Values @{ Number = $adapter.Number; Name = $adapter.Name }
+    }
+    if (-not @($sentences).Count) { return '' }
+    (@($sentences) -join ' ') + (Format-PvmMessage -Names $Context.Names -Template ' Choose an adapter of this PC for it in VirtualBox, or NAT, which works on every PC; then start {vm} again. Nothing was started.')
+}
+
 # --- Hypervisor choice -----------------------------------------------------------------------
 
 # Return the VMware Workstation folder from the registry, the native key first, as a 64-bit
@@ -4882,8 +5306,10 @@ function Start-PvmVirtualBoxVm {
 }
 
 # Start the VM in VirtualBox from the folder $VirtualBoxDir on the raw disk $Drive, as $Context and
-# its Settings describe: VBOX_USER_HOME points at the stick's VirtualBox home, the stick's drive
-# letter is set in the .vbox and in VirtualBox.xml, and the descriptor is pointed at the stick. All
+# its Settings describe: VBOX_USER_HOME points at this system's VirtualBox home on the stick
+# (Get-PvmVirtualBoxHome), the stick's drive letter on Windows, or its mount point on Linux, and
+# the other system's stick folder are set in the .vbox and in this system's VirtualBox.xml, Linux
+# adds the VM to its own VM list when that lacks it, and the descriptor is pointed at the stick. All
 # VirtualBox windows of a user share one background service (VBoxSVC), which keeps the VM list it
 # was started with, so it has to be started fresh, by this launcher. Returns 'AlreadyRunning',
 # 'DryRun' or 'Started'; throws a stop.
@@ -4902,7 +5328,9 @@ function Invoke-PvmVirtualBox {
     $log = $Context.LogPath
     $vboxManage = Get-PvmVBoxManagePath -VirtualBoxDir $VirtualBoxDir
     $uuid = $Context.VmFiles.VirtualBoxVmUuid
-    Invoke-PvmSetEnvironment -Name 'VBOX_USER_HOME' -Value (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome'])
+    $linux = Test-PvmLinuxHost
+    $vboxHome = Get-PvmVirtualBoxHome -Context $Context
+    Invoke-PvmSetEnvironment -Name 'VBOX_USER_HOME' -Value $vboxHome
     $names = $Context.Names
     foreach ($kind in $Decision.Stops) { Invoke-PvmStopUnlessDryRun -Context $Context -Message (Get-PvmDecisionMessage -Kind $kind -Context $Context -Snapshot $Snapshot -Use 'VirtualBox') }
     if ((Test-PvmLinuxHost) -and -not (Test-PvmVirtualBoxDriver)) {
@@ -4947,14 +5375,33 @@ function Invoke-PvmVirtualBox {
         Invoke-PvmStopUnlessDryRun -Context $Context -Message (Format-PvmMessage -Names $names -Template "VirtualBox's background service (VBoxSVC) is still running $where. Close every VirtualBox window, wait until it has ended, which can take a few minutes, then start {vm} again.")
     }
 
+    # Windows and Linux share the .vbox: a network adapter of the PC that it names and this PC
+    # lacks, and another main version of VirtualBox than the other system started the VM with last,
+    # stop before any write. VBoxManage --version starts no background service; a VBoxManage not
+    # signed by its maker is not run.
+    $vbox = Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox']
+    $adapters = Get-PvmAdapterStop -Context $Context -Bytes (Read-PvmFileOrNull -Path $vbox)
+    if ($adapters) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $adapters }
+    $version = ''
+    if ($Snapshot.VirtualBoxSigned) {
+        $versionRun = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('--version')
+        if ($null -ne $versionRun -and $versionRun.ExitCode -eq 0) { $version = Get-PvmVirtualBoxMainVersion -Text "$($versionRun.Output)" }
+    }
+    $versions = Get-PvmVersionStop -Context $Context -Version $version -Record (Read-PvmVirtualBoxRecord -Path (Get-PvmVirtualBoxRecordPath -Context $Context))
+    if ($versions) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $versions }
+
     # The launcher records no VirtualBox save yet, so every saved state asks before it is resumed,
     # after the checks that can still stop the start and before the first write.
     $said = ''
     if ($Context.VirtualBoxState.State -eq 'Saved') {
         # A state that does not fit the PC stops before the question, which SavedStatePolicy can refuse.
         if ($settings['SavedStatePolicy'] -eq 'Ask') {
-            $savedVbox = Read-PvmFileOrNull -Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox'])
-            $savedRegistry = Read-PvmLinuxRegistry -Path (Join-Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome']) 'VirtualBox.xml')
+            $savedVbox = Read-PvmFileOrNull -Path $vbox
+            # VirtualBox on the other system cannot resume the state, and would keep it as
+            # aborted-saved, so the start stops before VirtualBox is asked.
+            $elsewhere = Get-PvmSavedElsewhereStop -Context $Context -Bytes $savedVbox
+            if ($elsewhere) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $elsewhere }
+            $savedRegistry = Read-PvmLinuxRegistry -Path (Join-Path $vboxHome 'VirtualBox.xml')
             $said = "$(Get-PvmSmallPcStop -Context $Context -Vbox $savedVbox -Registry $savedRegistry -Saved)"
             if ($said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $said }
         }
@@ -4964,8 +5411,7 @@ function Invoke-PvmVirtualBox {
 
     Enter-PvmStep -Context $Context -Name 'files'
     Assert-PvmStickUnchanged -Context $Context
-    $vbox = Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxVbox']
-    $registry = Join-Path (Join-PvmStickPath -Root $Context.Root -Path $settings['VirtualBoxHome']) 'VirtualBox.xml'
+    $registry = Join-Path $vboxHome 'VirtualBox.xml'
     # The disk file the .vbox attaches (Resolve-PvmVirtualBoxFile); a dry run that found none has
     # nothing to point at the stick.
     $disk = $Context.VmFiles.VirtualBoxDisk
@@ -4977,16 +5423,37 @@ function Invoke-PvmVirtualBox {
     # Every file is checked first, so that a refusal leaves all of them as they are.
     # The VM's size (request r9) goes into the same write of the .vbox as its drive letters.
     $vboxCopies = @{ BackupPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.launcher-backup'); PreviousPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.previous.launcher-backup') }
-    $vboxChange = Get-PvmDriveLetterChange -Path $vbox @vboxCopies @letters
+    $registryCopies = @{ BackupPath = (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup'); PreviousPath = (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') }
+    # The stick folder as this system's own VM list names it from the last start here, and as the
+    # other system's list names it: Windows paths in the .vbox from a start on Windows, Linux paths
+    # from a start on Linux, both moved to the stick folder here.
+    $other = if ($linux) { 'Windows' } else { 'Linux' }
+    $otherFolder = Get-PvmListStickFolder -Bytes (Read-PvmFileOrNull -Path (Join-Path (Get-PvmVirtualBoxHome -Context $Context -System $other) 'VirtualBox.xml')) -Uuid $uuid -Vbox $settings['VirtualBoxVbox']
+    $paths = @{ To = $Context.Location.Path; LogPath = $log }
+    if ($linux) {
+        # On Linux the stick's mount point takes the place of the drive letter.
+        $ownFolder = Get-PvmListStickFolder -Bytes (Read-PvmFileOrNull -Path $registry) -Uuid $uuid -Vbox $settings['VirtualBoxVbox']
+        $vboxChange = if ($ownFolder) { Add-PvmStickPathChange -Path $vbox -Change $null -From $ownFolder @vboxCopies @paths }
+    } else {
+        $vboxChange = Get-PvmDriveLetterChange -Path $vbox @vboxCopies @letters
+    }
+    if ($otherFolder) { $vboxChange = Add-PvmStickPathChange -Path $vbox -Change $vboxChange -From $otherFolder @vboxCopies @paths }
     $sizeResult = @{}
     $vboxChange = Add-PvmVirtualBoxSizeChange -Context $Context -Vbox $vbox -Change $vboxChange @vboxCopies -Result $sizeResult
-    $registryChange = Get-PvmDriveLetterChange -Path $registry -BackupPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup') -PreviousPath (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') @letters
+    $registryChange = if (-not $linux) { Get-PvmDriveLetterChange -Path $registry @registryCopies @letters }
+    else { Add-PvmStickPathChange -Path $registry -Change $null -From $ownFolder @registryCopies @paths }
     # Both files as the start would leave them, also when a question waited since a look before it;
-    # on Windows only the .vbox counts.
+    # on Windows only the .vbox counts for the size.
     $vboxBytes = if ($null -ne $vboxChange) { , $vboxChange.New } else { , (Read-PvmFileOrNull -Path $vbox) }
-    $registryBytes = if ($null -ne $registryChange -and (Test-PvmLinuxHost)) { , $registryChange.New } else { , (Read-PvmLinuxRegistry -Path $registry) }
+    $registryBytes = if ($null -ne $registryChange -and $linux) { , $registryChange.New } else { , (Read-PvmLinuxRegistry -Path $registry) }
     $small = Get-PvmSmallPcStop -Context $Context -Vbox $vboxBytes -Registry $registryBytes -Why "$($sizeResult['Why'])" -Saved:($Context.VirtualBoxState.State -eq 'Saved')
     if ($small -and $small -cne $said) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $small }
+    # VirtualBox starts the VM with the .vbox that its VM list names. On Linux a list without the VM
+    # gets it added right before the start.
+    $listNow = if ($null -ne $registryChange) { , $registryChange.New } else { , (Read-PvmFileOrNull -Path $registry) }
+    $listed = Get-PvmVmListStop -Context $Context -Bytes $listNow
+    if ($listed) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $listed }
+    $register = if ($linux -and -not @(Get-PvmListEntry -Bytes $listNow -Uuid $uuid).Count) { $vbox } else { '' }
     $changes = @(@(
             $vboxChange
             $registryChange
@@ -5002,13 +5469,14 @@ function Invoke-PvmVirtualBox {
     }
     Enter-PvmStep -Context $Context -Name 'start'
     if ($Context.DryRun) {
+        if ($register) { Write-PvmLog -Path $log -Message 'DRY RUN - would add the VM to VirtualBox''s VM list for Linux' }
         Write-PvmLog -Path $log -Message "DRY RUN - would start VM {$uuid} with VirtualBox ($VirtualBoxDir)"
         return 'DryRun'
     }
 
     # From here a stop leaves no disk file pointed at the stick.
     $copies = @{ Root = $Context.Root; Backups = $Context.Backups; Path = $disk }
-    try { $started = Invoke-PvmVirtualBoxStart -Context $Context -VBoxManage $vboxManage -VmUuid $uuid }
+    try { $started = Invoke-PvmVirtualBoxStart -Context $Context -VBoxManage $vboxManage -VmUuid $uuid -Register $register }
     catch {
         $failure = $_
         if (-not (Invoke-PvmDisarmAfterStop -Context $Context -Program 'VirtualBox' -Disk $disk -Copies $copies)) { throw (Get-PvmStillArmedStop -Context $Context -Disk $disk -ErrorRecord $failure) }
@@ -5017,26 +5485,38 @@ function Invoke-PvmVirtualBox {
     # A VM that VirtualBox says runs already, started in the seconds since the checks, runs from
     # the armed file too, so it is watched as well.
     if ($started -eq 'AlreadyRunning') { Write-PvmLog -Path $log -Message 'Already running in VirtualBox.' }
+    Write-PvmVirtualBoxRecord -Context $Context -Version $version
     Watch-PvmVm -Context $Context -Program 'VirtualBox' -Disk $disk -Copies $copies
     'Started'
 }
 
 # Ask VirtualBox at $VBoxManage once more whether it lists the VM $VmUuid and in which state, as
-# $Context describes, and start it (Start-PvmVirtualBoxVm). Returns 'Started', or 'AlreadyRunning'
-# when VirtualBox says the VM runs; throws a stop when VirtualBox cannot list or read it, or the
-# VM is in a state it cannot start from.
+# $Context describes, and start it (Start-PvmVirtualBoxVm). With $Register, the .vbox of a VM that
+# Linux's own VM list lacks, it adds the VM to that list first, in the VirtualBox home that
+# VBOX_USER_HOME names. Returns 'Started', or 'AlreadyRunning' when VirtualBox says the VM runs;
+# throws a stop when VirtualBox cannot add, list or read it, or the VM is in a state it cannot
+# start from.
 function Invoke-PvmVirtualBoxStart {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$VBoxManage,
-        [Parameter(Mandatory)][string]$VmUuid
+        [Parameter(Mandatory)][string]$VmUuid,
+        [string]$Register = ''
     )
     $vboxManage = $VBoxManage
     $uuid = $VmUuid
     $names = $Context.Names
     $log = $Context.LogPath
+    if ($Register) {
+        $null = [IO.Directory]::CreateDirectory((Get-PvmVirtualBoxHome -Context $Context))
+        $added = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('registervm', $Register)
+        if ($added.ExitCode -ne 0) {
+            throw (Get-PvmStopException -Message (Format-PvmMessage -Names $names -Template "VirtualBox could not add {vm} to its VM list for Linux:`n`n{Output}" -Values @{ Output = $added.Output }))
+        }
+        Write-PvmLog -Path $log -Message 'Added the VM to VirtualBox''s VM list for Linux'
+    }
     $list = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('list', 'vms')
     if ($list.ExitCode -ne 0) {
         throw (Get-PvmStopException -Message (Format-PvmMessage -Names $names -Template "VirtualBox could not list its VMs:`n`n{Output}" -Values @{ Output = $list.Output }))

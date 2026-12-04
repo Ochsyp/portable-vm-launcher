@@ -686,6 +686,8 @@ Describe 'A VirtualBox start on Linux' {
         Mock -ModuleName PortableVM Get-PvmDescriptorChange { [pscustomobject]@{ Path = $Path } }
         Mock -ModuleName PortableVM Save-PvmFileChange { $script:order += 'write' }
         Mock -ModuleName PortableVM Watch-PvmVm { $script:order += 'watch' }
+        # The record of VirtualBox's version is written after the start (VirtualBoxFiles.Tests.ps1).
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock -ModuleName PortableVM Invoke-PvmDisarmAfterStop { $script:order += 'disarm'; $true }
         $script:started = @{ ExitCode = 0; Output = 'ok' }
         Mock -ModuleName PortableVM Invoke-PvmNative {

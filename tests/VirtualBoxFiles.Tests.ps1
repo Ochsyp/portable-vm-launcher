@@ -40,7 +40,7 @@ BeforeAll {
     }
 
     # Return the UTF-8 bytes of $Text, without a byte order mark.
-    function Get-TestBytes { param([string]$Text) [Text.UTF8Encoding]::new($false).GetBytes($Text) }
+    function Get-TestUtf8 { param([string]$Text) [Text.UTF8Encoding]::new($false).GetBytes($Text) }
 
     # Return a VM list with the entries $Entries, each @(uuid, src).
     function Get-TestList {
@@ -129,12 +129,12 @@ Describe 'The stick folder''s paths in VirtualBox''s files' {
         }
 
         It 'gives the bytes of the moved paths with the file''s copies, and logs it' {
-            $bytes = [byte[]](@(0xEF, 0xBB, 0xBF) + (Get-TestBytes "<I a=`"E:\PVM\iso\x.iso`"/>`r`n"))
+            $bytes = [byte[]](@(0xEF, 0xBB, 0xBF) + (Get-TestUtf8 "<I a=`"E:\PVM\iso\x.iso`"/>`r`n"))
             [IO.File]::WriteAllBytes($script:file, $bytes)
             $change = Add-PvmStickPathChange -Path $script:file -Change $null -From 'E:\PVM' -To "$script:media/PVM" @script:copies
             $change.Path | Should -BeExactly $script:file
             $change.Old | Should -Be $bytes
-            $change.New | Should -Be ([byte[]](@(0xEF, 0xBB, 0xBF) + (Get-TestBytes "<I a=`"$script:media/PVM/iso/x.iso`"/>`r`n")))
+            $change.New | Should -Be ([byte[]](@(0xEF, 0xBB, 0xBF) + (Get-TestUtf8 "<I a=`"$script:media/PVM/iso/x.iso`"/>`r`n")))
             $change.FirstBackup | Should -BeExactly $script:copies.BackupPath
             $change.PreviousBackup | Should -BeExactly $script:copies.PreviousPath
             $change.Disarm | Should -BeFalse
@@ -144,15 +144,15 @@ Describe 'The stick folder''s paths in VirtualBox''s files' {
 
         It 'adds to a change that is there' {
             [IO.File]::WriteAllText($script:file, '<I/>')
-            $before = [pscustomobject]@{ Path = $script:file; Old = (Get-TestBytes '<I/>'); New = (Get-TestBytes "<I a=`"$script:media/PVM/x`"/>"); FirstBackup = 'f'; PreviousBackup = 'p'; Disarm = $false; Action = 'Something' }
+            $before = [pscustomobject]@{ Path = $script:file; Old = (Get-TestUtf8 '<I/>'); New = (Get-TestUtf8 "<I a=`"$script:media/PVM/x`"/>"); FirstBackup = 'f'; PreviousBackup = 'p'; Disarm = $false; Action = 'Something' }
             $change = Add-PvmStickPathChange -Path $script:file -Change $before -From "$script:media/PVM" -To 'E:\PVM' @script:copies
-            $change.New | Should -Be (Get-TestBytes '<I a="E:\PVM\x"/>')
-            $change.Old | Should -Be (Get-TestBytes '<I/>')
+            $change.New | Should -Be (Get-TestUtf8 '<I a="E:\PVM\x"/>')
+            $change.Old | Should -Be (Get-TestUtf8 '<I/>')
             $change.Action | Should -BeExactly 'Something, and move the stick folder''s paths to this system'
         }
 
         It 'comes back byte for byte on the other system' {
-            $original = Get-TestBytes "<V>`r`n  <I a=`"E:\PVM\iso\x.iso`" b=`"E:\PVM`" c=`"C:\other`" d=`"stick.vmdk`"/>`r`n</V>"
+            $original = Get-TestUtf8 "<V>`r`n  <I a=`"E:\PVM\iso\x.iso`" b=`"E:\PVM`" c=`"C:\other`" d=`"stick.vmdk`"/>`r`n</V>"
             [IO.File]::WriteAllBytes($script:file, $original)
             $there = Add-PvmStickPathChange -Path $script:file -Change $null -From 'E:\PVM' -To "$script:media/PVM" @script:copies
             [IO.File]::WriteAllBytes($script:file, $there.New)
@@ -195,7 +195,7 @@ Describe 'The stick folder that a VM list names' {
         @{ Case = 'Linux'; Src = "$script:media/PVM/VirtualBox/Test VM/Test VM.vbox"; Expect = "$script:media/PVM" }
         @{ Case = 'an & as XML writes it'; Src = 'E:\A&amp;B\VirtualBox\Test VM\Test VM.vbox'; Expect = 'E:\A&B' }
     ) {
-        $list = Get-TestBytes (Get-TestList @(, @($script:uuid, $Src)))
+        $list = Get-TestUtf8 (Get-TestList @(, @($script:uuid, $Src)))
         Get-PvmListStickFolder -Bytes $list -Uuid $script:uuid -Vbox 'VirtualBox\Test VM\Test VM.vbox' | Should -BeExactly $Expect
     }
 
@@ -206,16 +206,16 @@ Describe 'The stick folder that a VM list names' {
         @{ Case = 'a Linux entry is in another case'; Entries = @(, @($script:uuid, "$script:media/PVM/virtualbox/test vm/test vm.vbox")) }
         @{ Case = 'the entry is relative'; Entries = @(, @($script:uuid, 'VirtualBox\Test VM\Test VM.vbox')) }
     ) {
-        Get-PvmListStickFolder -Bytes (Get-TestBytes (Get-TestList $Entries)) -Uuid $script:uuid -Vbox 'VirtualBox\Test VM\Test VM.vbox' | Should -BeExactly ''
+        Get-PvmListStickFolder -Bytes (Get-TestUtf8 (Get-TestList $Entries)) -Uuid $script:uuid -Vbox 'VirtualBox\Test VM\Test VM.vbox' | Should -BeExactly ''
     }
 
     It 'is none for a list that is missing or no XML' {
         Get-PvmListStickFolder -Bytes $null -Uuid $script:uuid -Vbox 'a.vbox' | Should -BeExactly ''
-        Get-PvmListStickFolder -Bytes (Get-TestBytes '<VirtualBox') -Uuid $script:uuid -Vbox 'a.vbox' | Should -BeExactly ''
+        Get-PvmListStickFolder -Bytes (Get-TestUtf8 '<VirtualBox') -Uuid $script:uuid -Vbox 'a.vbox' | Should -BeExactly ''
     }
 
     It 'finds the VM by its UUID in any case, with or without braces' {
-        $list = Get-TestBytes ((Get-TestList @(, @($script:uuid.ToUpperInvariant(), 'E:\PVM\a.vbox'))).Replace('{', '').Replace('}', ''))
+        $list = Get-TestUtf8 ((Get-TestList @(, @($script:uuid.ToUpperInvariant(), 'E:\PVM\a.vbox'))).Replace('{', '').Replace('}', ''))
         Get-PvmListStickFolder -Bytes $list -Uuid "{$script:uuid}" -Vbox 'a.vbox' | Should -BeExactly 'E:\PVM'
     }
 }
@@ -231,12 +231,12 @@ Describe 'The VM list''s entry for the VM' {
         @{ Src = 'E:\PVM\VirtualBox\Test VM\Test VM.vbox' }, @{ Src = 'E:/PVM/VirtualBox/Test VM/Test VM.vbox' }, @{ Src = 'e:\pvm\virtualbox\test vm\test vm.vbox' }
     ) {
         Set-TestSystem Windows
-        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes (Get-TestList @(, @($script:uuid, $Src)))) | Should -BeExactly ''
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @(, @($script:uuid, $Src)))) | Should -BeExactly ''
     }
 
     It 'leaves a list without the VM, or none, to the start, as before' {
         Set-TestSystem Windows
-        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes (Get-TestList @())) | Should -BeExactly ''
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @())) | Should -BeExactly ''
         Get-PvmVmListStop -Context $script:context -Bytes $null | Should -BeExactly ''
     }
 
@@ -246,13 +246,13 @@ Describe 'The VM list''s entry for the VM' {
         @{ Case = 'another drive'; Src = 'F:\PVM\VirtualBox\Test VM\Test VM.vbox' }
     ) {
         Set-TestSystem Windows
-        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes (Get-TestList @(, @($script:uuid, $Src)))) | Should -BeExactly $script:another
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @(, @($script:uuid, $Src)))) | Should -BeExactly $script:another
     }
 
     It 'stops when it names the VM twice' {
         Set-TestSystem Windows
         $list = Get-TestList @(@($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox'), @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox'))
-        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes $list) |
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 $list) |
             Should -BeExactly 'VirtualBox''s VM list on the stick (VirtualBox.xml) names the VM 2 times, so the launcher cannot tell which .vbox file VirtualBox would use. Remove the extra entries in VirtualBox, then start the VM again. Nothing was started.'
     }
 
@@ -263,28 +263,28 @@ Describe 'The VM list''s entry for the VM' {
     ) {
         Set-TestSystem Linux
         $script:context.Location.Path = "$script:media/PVM"
-        $text = Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes (Get-TestList @(, @($script:uuid, $Src)) -System 'linux'))
+        $text = Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @(, @($script:uuid, $Src)) -System 'linux'))
         if ($Stops) { $text | Should -BeExactly $script:another } else { $text | Should -BeExactly '' }
     }
 
     It 'compares a stick folder at a drive root' {
         Set-TestSystem Windows
         $script:context.Location.Path = 'E:\'
-        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestBytes (Get-TestList @(, @($script:uuid, 'E:\VirtualBox\Test VM\Test VM.vbox')))) | Should -BeExactly ''
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @(, @($script:uuid, 'E:\VirtualBox\Test VM\Test VM.vbox')))) | Should -BeExactly ''
     }
 }
 
 Describe 'A state saved on the other system' {
     It 'reads which system wrote the .vbox last: <Expect>' -ForEach @(
-        @{ Text = (Get-TestVbox -System 'windows'); Expect = 'windows' }
-        @{ Text = (Get-TestVbox -System 'linux'); Expect = 'linux' }
-        @{ Text = (Get-TestVbox -System 'macosx'); Expect = 'macosx' }
+        @{ Text = "<?xml version=`"1.0`"?>`n<VirtualBox xmlns=`"http://www.virtualbox.org/`" version=`"1.19-windows`">`n  <Machine/>`n</VirtualBox>`n"; Expect = 'windows' }
+        @{ Text = "<?xml version=`"1.0`"?>`n<VirtualBox xmlns=`"http://www.virtualbox.org/`" version=`"1.19-linux`">`n  <Machine/>`n</VirtualBox>`n"; Expect = 'linux' }
+        @{ Text = "<?xml version=`"1.0`"?>`n<VirtualBox xmlns=`"http://www.virtualbox.org/`" version=`"1.19-macosx`">`n  <Machine/>`n</VirtualBox>`n"; Expect = 'macosx' }
         @{ Text = '<VirtualBox version="1.19"><Machine/></VirtualBox>'; Expect = '' }
         @{ Text = '<VirtualBox><Machine version="1.19-linux"/></VirtualBox>'; Expect = '' }
         @{ Text = '<VirtualBox xmlns="http://www.virtualbox.org/"  version = "1.19-linux" >'; Expect = 'linux' }
         @{ Text = ''; Expect = '' }
     ) {
-        Get-PvmVboxSystem -Bytes (Get-TestBytes $Text) | Should -BeExactly $Expect
+        Get-PvmVboxSystem -Bytes (Get-TestUtf8 $Text) | Should -BeExactly $Expect
     }
 
     It 'reads nothing from a .vbox that is gone' {
@@ -299,7 +299,7 @@ Describe 'A state saved on the other system' {
         Set-TestSystem $This
         $context = [pscustomobject]@{ Names = $script:names }
         $on = if ($Other -eq 'another system') { 'on another system' } else { "on $Other" }
-        Get-PvmSavedElsewhereStop -Context $context -Bytes (Get-TestBytes (Get-TestVbox -System $File)) |
+        Get-PvmSavedElsewhereStop -Context $context -Bytes (Get-TestUtf8 (Get-TestVbox -System $File)) |
             Should -BeExactly ("The VM has a state saved by VirtualBox $on, which VirtualBox on $This cannot resume: it would refuse the state and keep it until it is discarded. " +
                 "Resume the VM $on, or discard the saved state, which loses what the guest had not saved; then start the VM again. Nothing was started.")
     }
@@ -307,7 +307,7 @@ Describe 'A state saved on the other system' {
     It 'lets <This> resume a state of its own, or of a .vbox that does not say' -ForEach @(@{ This = 'Windows'; File = 'windows' }, @{ This = 'Linux'; File = 'linux' }, @{ This = 'Windows'; File = '' }) {
         Set-TestSystem $This
         $text = if ($File) { Get-TestVbox -System $File } else { '<VirtualBox/>' }
-        Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestBytes $text) | Should -BeExactly ''
+        Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestUtf8 $text) | Should -BeExactly ''
     }
 }
 
@@ -334,6 +334,8 @@ Describe 'The main version of VirtualBox' {
             $null = New-Item -ItemType Directory -Path (Join-Path $script:folder 'LauncherData') -Force
             $script:log = Join-Path $script:folder 'l.log'
             $script:context = [pscustomobject]@{ Root = $script:folder; Names = $script:names; LogPath = $script:log }
+            # The safe write's sync of the folder on Linux; Write-PvmFile's own tests cover it.
+            Mock -ModuleName PortableVM Sync-PvmFolder {}
             $script:record = Join-PvmStickPath -Root $script:folder -Path 'LauncherData\state\virtualbox.txt'
             Mock -ModuleName PortableVM Write-Host {}
         }
@@ -446,18 +448,18 @@ Describe 'Network adapters that this PC lacks' {
         @{ Case = 'an & as XML writes it'; Adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="A &amp; B"/></Adapter>'; Expect = '1 bridged A & B' }
         @{ Case = 'two'; Adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="a"/></Adapter><Adapter slot="3" enabled="true"><HostOnlyInterface name="b"/></Adapter>'; Expect = '1 bridged a|4 host-only b' }
     ) {
-        $need = @(Get-PvmVboxNetworkNeed -Bytes (Get-TestBytes (Get-TestVbox -Adapters $Adapters)))
+        $need = @(Get-PvmVboxNetworkNeed -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters $Adapters)))
         (@($need | ForEach-Object { "$($_.Number) $($_.Kind) $($_.Name)" }) -join '|') | Should -BeExactly $Expect
     }
 
     It 'leaves out the adapters of a snapshot' {
         $snapshot = '<Snapshot uuid="{1}" name="s"><Hardware><Network><Adapter slot="0" enabled="true"><BridgedInterface name="old"/></Adapter></Network></Hardware></Snapshot>'
-        @(Get-PvmVboxNetworkNeed -Bytes (Get-TestBytes (Get-TestVbox -Inner $snapshot))) | Should -BeNullOrEmpty
+        @(Get-PvmVboxNetworkNeed -Bytes (Get-TestUtf8 (Get-TestVbox -Inner $snapshot))) | Should -BeNullOrEmpty
     }
 
     It 'reads none from a .vbox that is gone or no XML' {
         @(Get-PvmVboxNetworkNeed -Bytes $null) | Should -BeNullOrEmpty
-        @(Get-PvmVboxNetworkNeed -Bytes (Get-TestBytes '<VirtualBox>')) | Should -BeNullOrEmpty
+        @(Get-PvmVboxNetworkNeed -Bytes (Get-TestUtf8 '<VirtualBox>')) | Should -BeNullOrEmpty
     }
 
     Context 'that stop a start' {
@@ -471,12 +473,12 @@ Describe 'Network adapters that this PC lacks' {
         It 'let a start with adapters of this PC go, in any case on Windows' {
             Set-TestSystem Windows
             $adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="example nic"/></Adapter><Adapter slot="1" enabled="true"><HostOnlyInterface name="VirtualBox Host-Only Ethernet Adapter"/></Adapter>'
-            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestBytes (Get-TestVbox -Adapters $adapters)) | Should -BeExactly ''
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters $adapters)) | Should -BeExactly ''
         }
 
         It 'stop at a bridged adapter that this PC lacks' {
             Set-TestSystem Windows
-            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestBytes (Get-TestVbox -Adapters '<Adapter slot="1" enabled="true"><BridgedInterface name="Other NIC"/></Adapter>')) |
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters '<Adapter slot="1" enabled="true"><BridgedInterface name="Other NIC"/></Adapter>')) |
                 Should -BeExactly ('Network adapter 2 of the VM is bridged to "Other NIC", which this PC does not have.' + $script:end)
         }
 
@@ -484,18 +486,18 @@ Describe 'Network adapters that this PC lacks' {
             Set-TestSystem Linux
             $script:have = @('lo', 'eth0')
             $adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="ETH0"/></Adapter><Adapter slot="2" enabled="true"><HostOnlyInterface name="vboxnet0"/></Adapter>'
-            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestBytes (Get-TestVbox -Adapters $adapters)) |
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters $adapters)) |
                 Should -BeExactly ('Network adapter 1 of the VM is bridged to "ETH0", which this PC does not have. Network adapter 3 of the VM uses the host-only adapter "vboxnet0", which this PC does not have.' + $script:end)
         }
 
         It 'do not ask this PC for a VM with NAT only' {
-            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestBytes (Get-TestVbox)) | Should -BeExactly ''
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox)) | Should -BeExactly ''
             Should -Invoke -CommandName Invoke-PvmGetNetworkAdapterName -ModuleName PortableVM -Times 0 -Exactly
         }
 
         It 'let a start go when this PC''s adapters cannot be read' {
             Mock -ModuleName PortableVM Invoke-PvmGetNetworkAdapterName { throw 'no' }
-            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestBytes (Get-TestVbox -Adapters '<Adapter slot="1" enabled="true"><BridgedInterface name="Other"/></Adapter>')) | Should -BeExactly ''
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters '<Adapter slot="1" enabled="true"><BridgedInterface name="Other"/></Adapter>')) | Should -BeExactly ''
         }
     }
 
@@ -533,6 +535,7 @@ Describe 'A VirtualBox start with the shared files' {
         Mock -ModuleName PortableVM Get-PvmDescriptorChange { [pscustomobject]@{ Path = $Path } }
         Mock -ModuleName PortableVM Save-PvmFileChange { $script:order += 'write'; $script:changes += $Change }
         Mock -ModuleName PortableVM Watch-PvmVm { $script:order += 'watch' }
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock -ModuleName PortableVM Invoke-PvmDisarmAfterStop { $script:order += 'disarm'; $true }
         Mock -ModuleName PortableVM Confirm-PvmResume { $script:order += 'ask' }
         $script:registered = @{ ExitCode = 0; Output = '' }
@@ -548,6 +551,7 @@ Describe 'A VirtualBox start with the shared files' {
         }
         # Return a context for a start on $System, whose stick folder is $Path there.
         function New-TestContext {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test helper that builds an object and sets mocks only.')]
             param([string]$System, [string]$Path)
             Set-TestSystem $System
             [pscustomobject]@{
@@ -629,7 +633,7 @@ Describe 'A VirtualBox start with the shared files' {
         It 'checks the VM list as the drive-letter rule leaves it' {
             [IO.File]::WriteAllText($script:windowsList, (Get-TestList @(, @($script:uuid, 'Q:\PVM\VirtualBox\Test VM\Test VM.vbox'))))
             Mock -ModuleName PortableVM Get-PvmDriveLetterChange {
-                [pscustomobject]@{ Path = $Path; Old = [byte[]]@(); New = (Get-TestBytes (Get-TestList @(, @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox')))); Action = 'x' }
+                [pscustomobject]@{ Path = $Path; Old = [byte[]]@(); New = (Get-TestUtf8 (Get-TestList @(, @($script:uuid, 'E:\PVM\VirtualBox\Test VM\Test VM.vbox')))); Action = 'x' }
             } -ParameterFilter { $Path -like '*VirtualBox.xml' }
             & $script:run | Should -BeExactly 'Started'
         }
