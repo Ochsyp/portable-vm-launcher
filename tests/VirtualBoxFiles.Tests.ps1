@@ -164,12 +164,17 @@ Describe 'The stick folder''s paths in VirtualBox''s files' {
             @{ Case = 'a Windows path mixes its separators'; Text = '<I a="E:\PVM\iso/x.iso"/>'; From = 'E:\PVM'; To = "$script:media/PVM" }
             @{ Case = 'a Windows path is in another case than the other system writes it'; Text = '<I a="e:\pvm\x"/>'; From = 'E:\PVM'; To = "$script:media/PVM" }
             @{ Case = 'a Linux name holds a backslash'; Text = "<I a=`"$script:media/PVM/a\b`"/>"; From = "$script:media/PVM"; To = 'E:\PVM' }
-            @{ Case = 'this system''s folder is in the file already'; Text = "<I a=`"E:\PVM\x`" b=`"$script:media/PVM/y`"/>"; From = 'E:\PVM'; To = "$script:media/PVM" }
         ) {
             [IO.File]::WriteAllText($script:file, $Text)
             Get-TestStop { Add-PvmStickPathChange -Path $script:file -Change $null -From $From -To $To @script:copies } |
-                Should -BeExactly "The paths into the stick folder in $script:file would not come back as they are written when the stick is used on the other system again, so the launcher leaves the file as it is. Nothing was started."
+                Should -BeExactly "The paths into the stick folder in $script:file would not come back as they are written when the stick folder is used at its earlier place again, so the launcher leaves the file as it is. Nothing was started."
             [IO.File]::ReadAllText($script:file) | Should -BeExactly $Text
+        }
+
+        It 'moves the other paths when this system''s folder is in the file already, as after a move from an old mount point' {
+            [IO.File]::WriteAllText($script:file, "<I a=`"E:\PVM\x`" b=`"$script:media/PVM/y`"/>")
+            $change = Add-PvmStickPathChange -Path $script:file -Change $null -From 'E:\PVM' -To "$script:media/PVM" @script:copies
+            [Text.Encoding]::UTF8.GetString($change.New) | Should -BeExactly "<I a=`"$script:media/PVM/x`" b=`"$script:media/PVM/y`"/>"
         }
 
         It 'stops at a file that is not UTF-8' {
@@ -369,6 +374,13 @@ Describe 'The main version of VirtualBox' {
 
         It 'reads a folder in its place as damaged' {
             $null = New-Item -ItemType Directory -Path $script:record -Force
+            (Read-PvmVirtualBoxRecord -Path $script:record).State | Should -BeExactly 'Damaged'
+        }
+
+        It 'reads one beside a copy of a write that did not finish as damaged, so that it stops nothing' {
+            $null = New-Item -ItemType Directory -Path (Split-Path $script:record) -Force
+            [IO.File]::WriteAllText($script:record, "linux 7.1`n")
+            [IO.File]::WriteAllText("$script:record.pvm-tmp", "linux 7.2`n")
             (Read-PvmVirtualBoxRecord -Path $script:record).State | Should -BeExactly 'Damaged'
         }
 
@@ -691,6 +703,19 @@ Describe 'A VirtualBox start with the shared files' {
             $script:order | Should -BeExactly @('write', 'write', 'start', 'watch')
             $listChange = @($script:changes | Where-Object { $_.Path -eq $script:linuxList })
             [Text.Encoding]::UTF8.GetString($listChange[0].New) | Should -BeLike "*src=`"$script:media/PVM/VirtualBox/Test VM/Test VM.vbox`"*"
+        }
+
+        It 'moves the .vbox''s paths from its list''s old mount point and from Windows in one write' {
+            $null = New-Item -ItemType Directory -Path (Split-Path $script:linuxList) -Force
+            $old = '/' + 'media/example-other/DATA/PVM'
+            [IO.File]::WriteAllText($script:linuxList, (Get-TestList @(, @($script:uuid, "$old/VirtualBox/Test VM/Test VM.vbox")) -System 'linux'))
+            [IO.File]::WriteAllText($script:vbox, (Get-TestVbox -Inner "<MediaRegistry><DVDImages><Image uuid=`"{2}`" location=`"$old/iso/a.iso`"/><Image uuid=`"{3}`" location=`"E:\PVM\iso\b.iso`"/></DVDImages></MediaRegistry>"))
+            & $script:run | Should -BeExactly 'Started'
+            $vboxChange = @($script:changes | Where-Object { $_.Path -eq $script:vbox })
+            $vboxChange.Count | Should -Be 1
+            $text = [Text.Encoding]::UTF8.GetString($vboxChange[0].New)
+            $text | Should -BeLike "*location=`"$script:media/PVM/iso/a.iso`"*"
+            $text | Should -BeLike "*location=`"$script:media/PVM/iso/b.iso`"*"
         }
 
         It 'moves Windows'' paths in the .vbox to Linux, by the stick folder that Windows'' list names' {

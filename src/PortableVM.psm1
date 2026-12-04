@@ -4457,8 +4457,9 @@ function Add-PvmStickPathChange {
     catch { throw (Get-PvmStopException -Message "$Path is not UTF-8 text, as VirtualBox writes it, so the launcher does not change its paths. Nothing was started.") }
     $new = ConvertTo-PvmStickPathText -Text $text -From $From -To $To
     if ($new -ceq $text) { return $Change }
-    if ((ConvertTo-PvmStickPathText -Text $new -From $To -To $From) -cne $text) {
-        throw (Get-PvmStopException -Message "The paths into the stick folder in $Path would not come back as they are written when the stick is used on the other system again, so the launcher leaves the file as it is. Nothing was started.")
+    # Paths at $To already, from this system or an earlier move, go back the same way in both.
+    if ((ConvertTo-PvmStickPathText -Text $new -From $To -To $From) -cne (ConvertTo-PvmStickPathText -Text $text -From $To -To $From)) {
+        throw (Get-PvmStopException -Message "The paths into the stick folder in $Path would not come back as they are written when the stick folder is used at its earlier place again, so the launcher leaves the file as it is. Nothing was started.")
     }
     Write-PvmLog -Path $LogPath -Message "$([IO.Path]::GetFileName($Path)): paths moved to this system's stick folder"
     if ($null -ne $Change) {
@@ -4613,12 +4614,16 @@ function Get-PvmVirtualBoxRecordPath {
 }
 
 # Return the record $Path (Get-PvmVirtualBoxRecordPath): State 'Read' with its System ('windows',
-# 'linux') and Version, 'Missing', or 'Damaged' for anything but one such line.
+# 'linux') and Version, 'Missing', or 'Damaged' for anything but one such line, and beside a copy
+# that a write which did not finish left (Get-PvmLeftoverProblem).
 function Read-PvmVirtualBoxRecord {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param([Parameter(Mandatory)][string]$Path)
     $none = [pscustomobject]@{ State = 'Damaged'; System = ''; Version = '' }
+    # A write that did not finish leaves a copy beside it, at which every later write fails, so the
+    # record may be stale and stops nothing.
+    if (Get-PvmLeftoverProblem -Path $Path) { return $none }
     if (-not [IO.File]::Exists($Path)) {
         if (-not [IO.Directory]::Exists($Path)) { $none.State = 'Missing' }
         return $none
