@@ -288,7 +288,7 @@ All notable changes to this project are listed here. The format follows
   such in the message; and a user named like one of VirtualBox's VM states keeps that state in the
   log.
 - The start on Linux, the second part of that step. `Start VM.desktop`, beside `Start VM.cmd`,
-  starts the same script from the folder it is in. On Linux the launcher runs as the user, takes
+  starts the same script from the folder it is in; the deploy tool does not copy it yet. On Linux the launcher runs as the user, takes
   the same lock, and stops a run as root, since VirtualBox would keep the VM's files as root's.
   After every check and before the first write it asks once per plug-in for the administrator
   password, through pkexec, which gives the user access to the stick's whole disk with setfacl

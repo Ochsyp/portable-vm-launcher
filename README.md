@@ -245,7 +245,8 @@ of the process that wrote it:
 
 A Debian-based Linux with VirtualBox 7, PowerShell 7 (`pwsh`), polkit (`pkexec` and the
 desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the messages.
-Start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data part:
+Start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data part. The deploy
+tool does not copy it yet: until it does, copy it from the clone by hand.
 
 - Open only the Data part in the file manager. A click on another partition of the stick in its
   side pane opens that partition, and a start then stops until it is closed with the eject sign
