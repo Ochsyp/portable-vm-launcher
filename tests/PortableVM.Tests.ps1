@@ -2272,14 +2272,16 @@ Describe 'A start' {
                 Should -BeExactly @('Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area, as before phase 8.')
         }
 
-        It 'changes and starts nothing in a dry run, and asks VBoxManage nothing' {
+        It 'changes and starts nothing in a dry run, and asks VBoxManage for its version only' {
             $before = Get-TestTreeHash -Root $script:stick.Root
             $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -DryRun
             $result.ExitCode | Should -Be 0
             $after = Get-TestTreeHash -Root $script:stick.Root
             @($after.Keys | Sort-Object) | Should -BeExactly @($before.Keys | Sort-Object)
             foreach ($path in $before.Keys) { $after[$path] | Should -BeExactly $before[$path] }
-            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly
+            # The version stop (a main version that differs from the other system's) needs it.
+            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly
+            Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter { $ArgumentList[0] -eq '--version' }
             Get-TestLog -Path $script:stick.Log | Should -BeExactly @(
                 '----- Start VM (dry run) -----'
                 'Launcher version unknown'

@@ -2459,6 +2459,7 @@ $module = Import-Module (Join-Path $Root 'Launcher\PortableVM.psm1') -PassThru -
         switch ($ArgumentList[0]) {
             'list' { [pscustomobject]@{ ExitCode = 0; Output = '"Test VM" {5ca1ab1e-0000-4000-8000-000000000001}' } }
             'showvminfo' { [pscustomobject]@{ ExitCode = 0; Output = "name=`"Test VM`"`nVMState=`"poweroff`"" } }
+            '--version' { [pscustomobject]@{ ExitCode = 0; Output = '7.2.4r170995' } }
             default { throw "Unexpected VBoxManage call: $ArgumentList" }
         }
     }

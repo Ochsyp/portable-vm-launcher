@@ -261,6 +261,22 @@ All notable changes to this project are listed here. The format follows
   line. With `VmSizing` Auto that is a PC with less than 6 GB, or a file that keeps a bigger PC's
   size. When the PC's or the VM's memory cannot be read, the start goes on. On Linux the stop for a
   saved state now comes before the question too, and the message names the same reasons.
+- One VM on the stick for VirtualBox on Windows and on Linux. Linux keeps a VM list of its own, in
+  the folder beside `VirtualBoxHome` with `-linux` added, since Linux VirtualBox cannot open the
+  list that Windows wrote, and adds the VM to it right before the first start there. A start moves
+  the full paths into the stick folder that the other system wrote in the `.vbox` to this system's
+  form, by the stick folder that the other system's list names; on Linux also its own list's paths
+  and the `.vbox`'s, when the stick's mount point moved. Each start records which system started
+  the VM with which main version of VirtualBox, in `LauncherData\state\virtualbox.txt`. Stops, with
+  exit code 1 and on both systems: the VM list names another `.vbox` for the VM than
+  `VirtualBoxVbox`, or names it more than once; VirtualBox here has another main version than the
+  other system started the VM with last; a saved state that the other system saved, before the
+  question and before VirtualBox could refuse it and keep it as aborted-saved; a bridged or
+  host-only network adapter that this PC lacks (on Linux not `vboxnet0` and the like, which
+  VirtualBox's service makes when it starts). All of them come before any file is written, as do
+  a `.vbox` that is no UTF-8 text and moved paths that would not come back as written. A dry run
+  in VirtualBox now asks VBoxManage for its version. The launcher still starts nothing on Linux, so
+  there the tests alone use this part for now.
 
 ### Changed
 
