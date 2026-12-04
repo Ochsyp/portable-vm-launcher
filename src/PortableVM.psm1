@@ -597,6 +597,12 @@ function Invoke-PvmGetNetworkAdapterName {
     foreach ($adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
         if ($linux) { $adapter.Name } else { $adapter.Description }
     }
+    # .NET leaves out a Windows adapter without an IP binding, such as one under a Hyper-V switch,
+    # which VirtualBox can still bridge to.
+    if (-not $linux) {
+        try { foreach ($adapter in @(Get-NetAdapter -IncludeHidden -ErrorAction Stop)) { if ($adapter.InterfaceDescription) { $adapter.InterfaceDescription } } }
+        catch { Write-Verbose 'Windows did not list its network adapters; the names of .NET count alone.' }
+    }
 }
 
 # Return the path of the Linux program $Name in one of the system's own folders, or '' when it is
@@ -4414,10 +4420,15 @@ function ConvertTo-PvmStickPathText {
     $options = if ($fromWindows) { [Text.RegularExpressions.RegexOptions]'IgnoreCase, CultureInvariant' } else { [Text.RegularExpressions.RegexOptions]'CultureInvariant' }
     $target = if ($toWindows) { $To.Replace('/', '\').TrimEnd('\') } else { $To.TrimEnd('/') }
     $quoted = '"' + (ConvertTo-PvmXmlValue -Text $target)
+    # A drive root is written E:\, and E: alone means the drive's current folder.
+    $fromDrive = $fromWindows -and $names.Count -eq 1
+    $toDrive = $toWindows -and $target -match '\A[A-Za-z]:\z'
     $evaluator = [Text.RegularExpressions.MatchEvaluator] {
         param($match)
         $rest = $match.Groups['rest'].Value
+        if ($fromDrive -and $rest.Length -eq 1) { $rest = '' }
         if ($toWindows) { $rest = $rest.Replace('/', '\') } elseif ($fromWindows) { $rest = $rest.Replace('\', '/') }
+        if ($toDrive -and -not $rest) { $rest = '\' }
         $quoted + $rest + '"'
     }
     [regex]::Replace($Text, '"' + $prefix + '(?<rest>(?:' + $separator + '[^"]*)?)"', $evaluator, $options)
@@ -4429,7 +4440,7 @@ function ConvertTo-PvmStickPathText {
 # is '', after logging to $LogPath that they moved. The file is read as strict UTF-8, and every
 # other byte stays. Stops, before any file changes, at a cut-off write of the file or its copies,
 # at a file that is not UTF-8, at a file it may not rewrite, and when the moved paths would not
-# come back byte for byte on the other system.
+# come back as written when moved back, which for Windows' paths means up to case and / or \.
 function Add-PvmStickPathChange {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4458,7 +4469,12 @@ function Add-PvmStickPathChange {
     $new = ConvertTo-PvmStickPathText -Text $text -From $From -To $To
     if ($new -ceq $text) { return $Change }
     # Paths at $To already, from this system or an earlier move, go back the same way in both.
-    if ((ConvertTo-PvmStickPathText -Text $new -From $To -To $From) -cne (ConvertTo-PvmStickPathText -Text $text -From $To -To $From)) {
+    # Windows reads a path in any case and with / or \ between its names, so for Windows' paths
+    # those count as the same; Linux reads a path only as it is written.
+    $back = ConvertTo-PvmStickPathText -Text $new -From $To -To $From
+    $before = ConvertTo-PvmStickPathText -Text $text -From $To -To $From
+    $same = if (Test-PvmWindowsForm -Path $From) { [string]::Equals($back.Replace('/', '\'), $before.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase) } else { $back -ceq $before }
+    if (-not $same) {
         throw (Get-PvmStopException -Message "The paths into the stick folder in $Path would not come back as they are written when the stick folder is used at its earlier place again, so the launcher leaves the file as it is. Nothing was started.")
     }
     Write-PvmLog -Path $LogPath -Message "$([IO.Path]::GetFileName($Path)): paths moved to this system's stick folder"
@@ -4543,6 +4559,8 @@ function Get-PvmVmListStop {
                 'VirtualBox''s VM list on the stick (VirtualBox.xml) names {vm} {Count} times, so the launcher cannot tell which .vbox file VirtualBox would use. ' +
                 'Remove the extra entries in VirtualBox, then start {vm} again. Nothing was started.'))
     }
+    # VirtualBox writes full paths; one relative to its home is left to VirtualBox, as before.
+    if ($entries[0] -notmatch '\A(?:[A-Za-z]:[\\/]|[\\/])') { return '' }
     $vbox = [string]$Context.Settings['VirtualBoxVbox']
     $same = if (Test-PvmLinuxHost) {
         [string]::Equals($entries[0], $Context.Location.Path.TrimEnd('/') + '/' + $vbox.Replace('\', '/'), [StringComparison]::Ordinal)
@@ -4568,18 +4586,21 @@ function Get-PvmVboxSystem {
     if ($word.Success) { $word.Groups[1].Value.ToLowerInvariant() } else { '' }
 }
 
-# Return the stop message when the .vbox $Bytes, which holds a saved state, was written last by
-# VirtualBox on another system than this one, else ''. VirtualBox refuses a state saved on the
-# other system and keeps it as aborted-saved until it is discarded, so the start stops before it
-# asks VirtualBox.
+# Return the stop message when the state that the .vbox $Bytes holds was saved by VirtualBox on
+# another system than this one, else ''. The system that started the VM last, as the record
+# $Record says (Read-PvmVirtualBoxRecord), saved it; without a record that can be read, the system
+# that wrote the .vbox last, which VirtualBox on the other system may have rewritten after a failed
+# resume. VirtualBox refuses a state saved on the other system and keeps it as aborted-saved until
+# it is discarded, so the start stops before it asks VirtualBox.
 function Get-PvmSavedElsewhereStop {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Context,
-        [AllowNull()][byte[]]$Bytes
+        [AllowNull()][byte[]]$Bytes,
+        [AllowNull()][pscustomobject]$Record
     )
-    $word = Get-PvmVboxSystem -Bytes $Bytes
+    $word = if ($null -ne $Record -and $Record.State -eq 'Read') { $Record.System } else { Get-PvmVboxSystem -Bytes $Bytes }
     $here = Get-PvmThisSystem
     if (-not $word -or $word -ceq $here) { return '' }
     $other = Get-PvmSystemName -Word $word
@@ -4657,8 +4678,9 @@ function Get-PvmVersionStop {
 
 # Record that this system started the VM with VirtualBox's main version $Version, by a safe write
 # (Write-PvmFile) of the record (Get-PvmVirtualBoxRecordPath), unless it says so already or the
-# version is unknown. The VM runs by then, so a write that fails is logged to $Context.LogPath and
-# the start goes on.
+# version is unknown. The record is only the launcher's note, so what a cut-off write of it left
+# beside it goes first, since the write states the truth now. The VM runs by then, so a write that
+# fails is logged to $Context.LogPath and the start goes on.
 function Write-PvmVirtualBoxRecord {
     [CmdletBinding()]
     param(
@@ -4669,6 +4691,11 @@ function Write-PvmVirtualBoxRecord {
     $path = Get-PvmVirtualBoxRecordPath -Context $Context
     $bytes = [Text.Encoding]::ASCII.GetBytes("$(Get-PvmThisSystem) $Version`n")
     try {
+        if (Get-PvmLeftoverProblem -Path $path) {
+            $copies = Get-PvmWriteCopyPath -Path $path
+            foreach ($copy in @($copies.Temp, $copies.Old)) { if ([IO.File]::Exists($copy)) { Remove-PvmWriteCopy -Path $copy } }
+            Write-PvmLog -Path $Context.LogPath -Message 'Removed what a cut-off write of the VirtualBox record left beside it'
+        }
         if ([IO.File]::Exists($path)) {
             $old = [IO.File]::ReadAllBytes($path)
             if (Test-PvmSameContent -Left $old -Right $bytes) { return }
@@ -5392,7 +5419,8 @@ function Invoke-PvmVirtualBox {
         $versionRun = Invoke-PvmNative -FilePath $vboxManage -ArgumentList @('--version')
         if ($null -ne $versionRun -and $versionRun.ExitCode -eq 0) { $version = Get-PvmVirtualBoxMainVersion -Text "$($versionRun.Output)" }
     }
-    $versions = Get-PvmVersionStop -Context $Context -Version $version -Record (Read-PvmVirtualBoxRecord -Path (Get-PvmVirtualBoxRecordPath -Context $Context))
+    $record = Read-PvmVirtualBoxRecord -Path (Get-PvmVirtualBoxRecordPath -Context $Context)
+    $versions = Get-PvmVersionStop -Context $Context -Version $version -Record $record
     if ($versions) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $versions }
 
     # The launcher records no VirtualBox save yet, so every saved state asks before it is resumed,
@@ -5404,7 +5432,7 @@ function Invoke-PvmVirtualBox {
             $savedVbox = Read-PvmFileOrNull -Path $vbox
             # VirtualBox on the other system cannot resume the state, and would keep it as
             # aborted-saved, so the start stops before VirtualBox is asked.
-            $elsewhere = Get-PvmSavedElsewhereStop -Context $Context -Bytes $savedVbox
+            $elsewhere = Get-PvmSavedElsewhereStop -Context $Context -Bytes $savedVbox -Record $record
             if ($elsewhere) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $elsewhere }
             $savedRegistry = Read-PvmLinuxRegistry -Path (Join-Path $vboxHome 'VirtualBox.xml')
             $said = "$(Get-PvmSmallPcStop -Context $Context -Vbox $savedVbox -Registry $savedRegistry -Saved)"

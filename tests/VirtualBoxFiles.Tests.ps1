@@ -82,6 +82,8 @@ Describe 'The stick folder''s paths in VirtualBox''s files' {
     It 'moves <Case>' -ForEach @(
         @{ Case = 'a Windows path to Linux'; From = 'E:\PVM'; To = "$script:media/PVM"; Text = '<I location="E:\PVM\iso\x.iso"/>'; Expect = "<I location=`"$script:media/PVM/iso/x.iso`"/>" }
         @{ Case = 'the folder itself'; From = 'E:\PVM'; To = "$script:media/PVM"; Text = '<I a="E:\PVM"/>'; Expect = "<I a=`"$script:media/PVM`"/>" }
+        @{ Case = 'the folder itself at a drive root, to Linux'; From = 'E:'; To = $script:media; Text = '<I a="E:\"/>'; Expect = "<I a=`"$script:media`"/>" }
+        @{ Case = 'the folder itself at a drive root, to Windows'; From = $script:media; To = 'E:\'; Text = "<I a=`"$script:media`"/>"; Expect = '<I a="E:\"/>' }
         @{ Case = 'a Windows path in another case'; From = 'E:\PVM'; To = "$script:media/PVM"; Text = '<I a="e:\pvm\Iso\x.iso"/>'; Expect = "<I a=`"$script:media/PVM/Iso/x.iso`"/>" }
         @{ Case = 'a Windows path with slashes'; From = 'E:\PVM'; To = "$script:media/PVM"; Text = '<I a="E:/PVM/iso/x.iso"/>'; Expect = "<I a=`"$script:media/PVM/iso/x.iso`"/>" }
         @{ Case = 'a list''s spelling with slashes'; From = 'E:/PVM'; To = "$script:media/PVM"; Text = '<I a="E:\PVM\iso\x.iso"/>'; Expect = "<I a=`"$script:media/PVM/iso/x.iso`"/>" }
@@ -160,10 +162,19 @@ Describe 'The stick folder''s paths in VirtualBox''s files' {
             $back.New | Should -Be $original
         }
 
+        It 'moves a Windows path that <Case>, which Windows reads as the same path' -ForEach @(
+            @{ Case = 'mixes its separators'; Text = '<I a="E:\PVM\iso/x.iso"/>'; Expect = "<I a=`"$script:media/PVM/iso/x.iso`"/>" }
+            @{ Case = 'uses slashes only'; Text = '<I a="E:/PVM/iso/x.iso"/>'; Expect = "<I a=`"$script:media/PVM/iso/x.iso`"/>" }
+            @{ Case = 'is in another case than the list writes it'; Text = '<I a="e:\pvm\Iso\x"/>'; Expect = "<I a=`"$script:media/PVM/Iso/x`"/>" }
+        ) {
+            [IO.File]::WriteAllText($script:file, $Text)
+            $change = Add-PvmStickPathChange -Path $script:file -Change $null -From 'E:\PVM' -To "$script:media/PVM" @script:copies
+            [Text.Encoding]::UTF8.GetString($change.New) | Should -BeExactly $Expect
+        }
+
         It 'stops, before any write, when <Case>' -ForEach @(
-            @{ Case = 'a Windows path mixes its separators'; Text = '<I a="E:\PVM\iso/x.iso"/>'; From = 'E:\PVM'; To = "$script:media/PVM" }
-            @{ Case = 'a Windows path is in another case than the other system writes it'; Text = '<I a="e:\pvm\x"/>'; From = 'E:\PVM'; To = "$script:media/PVM" }
             @{ Case = 'a Linux name holds a backslash'; Text = "<I a=`"$script:media/PVM/a\b`"/>"; From = "$script:media/PVM"; To = 'E:\PVM' }
+            @{ Case = 'a Linux name holds a backslash, at a drive root'; Text = "<I a=`"$script:media/a\b`"/>"; From = $script:media; To = 'E:\' }
         ) {
             [IO.File]::WriteAllText($script:file, $Text)
             Get-TestStop { Add-PvmStickPathChange -Path $script:file -Change $null -From $From -To $To @script:copies } |
@@ -245,6 +256,11 @@ Describe 'The VM list''s entry for the VM' {
         Get-PvmVmListStop -Context $script:context -Bytes $null | Should -BeExactly ''
     }
 
+    It 'leaves an entry that is no full path to VirtualBox, as before, on <System>' -ForEach @(@{ System = 'Windows' }, @{ System = 'Linux' }) {
+        Set-TestSystem $System
+        Get-PvmVmListStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestList @(, @($script:uuid, 'Test VM\Test VM.vbox')))) | Should -BeExactly ''
+    }
+
     It 'stops when it names another file: <Case>' -ForEach @(
         @{ Case = 'another .vbox'; Src = 'E:\PVM\VirtualBox\Other\Other.vbox' }
         @{ Case = 'another stick folder'; Src = 'E:\Old\VirtualBox\Test VM\Test VM.vbox' }
@@ -313,6 +329,25 @@ Describe 'A state saved on the other system' {
         Set-TestSystem $This
         $text = if ($File) { Get-TestVbox -System $File } else { '<VirtualBox/>' }
         Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestUtf8 $text) | Should -BeExactly ''
+    }
+
+    It 'takes the system that started the VM last from the record, over the .vbox''s last writer, on <This>' -ForEach @(
+        @{ This = 'Windows'; File = 'windows'; Started = 'linux'; Stops = $true }
+        @{ This = 'Linux'; File = 'windows'; Started = 'linux'; Stops = $false }
+        @{ This = 'Linux'; File = 'linux'; Started = 'windows'; Stops = $true }
+        @{ This = 'Windows'; File = 'linux'; Started = 'windows'; Stops = $false }
+    ) {
+        # VirtualBox on the other system rewrites the .vbox when it fails to resume the state.
+        Set-TestSystem $This
+        $record = [pscustomobject]@{ State = 'Read'; System = $Started; Version = '7.2' }
+        $said = Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestUtf8 (Get-TestVbox -System $File)) -Record $record
+        if ($Stops) { $said | Should -BeLike "The VM has a state saved by VirtualBox on $((Get-Culture).TextInfo.ToTitleCase($Started))*" } else { $said | Should -BeExactly '' }
+    }
+
+    It 'takes the .vbox''s last writer when the record is <State>' -ForEach @(@{ State = 'Missing' }, @{ State = 'Damaged' }) {
+        Set-TestSystem Windows
+        $record = [pscustomobject]@{ State = $State; System = ''; Version = '' }
+        Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestUtf8 (Get-TestVbox -System 'linux')) -Record $record | Should -BeLike 'The VM has a state saved by VirtualBox on Linux*'
     }
 }
 
@@ -400,6 +435,24 @@ Describe 'The main version of VirtualBox' {
             Mock -ModuleName PortableVM Write-PvmFile { throw 'no write' }
             Write-PvmVirtualBoxRecord -Context $script:context -Version '7.2'
             Should -Invoke -CommandName Write-PvmFile -ModuleName PortableVM -Times 0 -Exactly
+        }
+
+        It 'clears what a cut-off write of it left, with <Left>, and writes it' -ForEach @(@{ Left = 'the new version beside it' }, @{ Left = 'the old version beside a missing record' }) {
+            Set-TestSystem Linux
+            $null = New-Item -ItemType Directory -Path (Split-Path $script:record) -Force
+            if ($Left -like 'the new*') {
+                [IO.File]::WriteAllText($script:record, "linux 7.2`n")
+                [IO.File]::WriteAllText("$script:record.pvm-tmp", "windows 7.2`n")
+            } else {
+                [IO.File]::WriteAllText("$script:record.pvm-old", "windows 7.1`n")
+            }
+            (Read-PvmVirtualBoxRecord -Path $script:record).State | Should -BeExactly 'Damaged'
+            Write-PvmVirtualBoxRecord -Context $script:context -Version '7.2'
+            [IO.File]::ReadAllText($script:record) | Should -BeExactly "linux 7.2`n"
+            "$script:record.pvm-tmp" | Should -Not -Exist
+            "$script:record.pvm-old" | Should -Not -Exist
+            (Read-PvmVirtualBoxRecord -Path $script:record).State | Should -BeExactly 'Read'
+            [IO.File]::ReadAllText($script:log) | Should -Match 'Removed what a cut-off write of the VirtualBox record left beside it'
         }
 
         It 'writes nothing without a version' {
@@ -628,6 +681,15 @@ Describe 'A VirtualBox start with the shared files' {
             $script:context.VirtualBoxState.State = 'Saved'
             & $script:run | Should -BeExactly 'Started'
             $script:order | Should -BeExactly @('ask', 'write', 'start', 'watch')
+        }
+
+        It 'stops before the question at a state that Linux saved, after Windows rewrote the .vbox' {
+            $null = New-Item -ItemType Directory -Path (Split-Path $script:record) -Force
+            [IO.File]::WriteAllText($script:record, "linux 7.2`n")
+            [IO.File]::WriteAllText($script:vbox, (Get-TestVbox -System 'windows' -Machine ' stateFile="Snapshots\x.sav"'))
+            $script:context.VirtualBoxState.State = 'Saved'
+            Get-TestStop $script:run | Should -BeLike 'The VM has a state saved by VirtualBox on Linux, which VirtualBox on Windows cannot resume*'
+            $script:order | Should -BeNullOrEmpty
         }
 
         It 'stops before any write at a bridged adapter that this PC lacks' {
