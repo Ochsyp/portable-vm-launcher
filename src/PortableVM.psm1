@@ -4635,8 +4635,9 @@ function Get-PvmVirtualBoxRecordPath {
 }
 
 # Return the record $Path (Get-PvmVirtualBoxRecordPath): State 'Read' with its System ('windows',
-# 'linux') and Version, 'Missing', or 'Damaged' for anything but one such line, and beside a copy
-# that a write which did not finish left (Get-PvmLeftoverProblem).
+# 'linux') and Version ('' when the start did not learn it), 'Missing', or 'Damaged' for anything
+# but one such line, and beside a copy that a write which did not finish left
+# (Get-PvmLeftoverProblem).
 function Read-PvmVirtualBoxRecord {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -4650,7 +4651,7 @@ function Read-PvmVirtualBoxRecord {
         return $none
     }
     try { $text = [IO.File]::ReadAllText($Path) } catch { return $none }
-    $match = [regex]::Match($text, '\A(windows|linux) (\d+\.\d+)(?:\r?\n)?\z')
+    $match = [regex]::Match($text, '\A(windows|linux)(?: (\d+\.\d+))?(?:\r?\n)?\z')
     if (-not $match.Success) { return $none }
     [pscustomobject]@{ State = 'Read'; System = $match.Groups[1].Value; Version = $match.Groups[2].Value }
 }
@@ -4659,7 +4660,8 @@ function Read-PvmVirtualBoxRecord {
 # other system started the VM with last, as the record $Record says (Read-PvmVirtualBoxRecord),
 # else ''. A newer VirtualBox may write the VM's files in a form an older one cannot read, so both
 # systems stop until both have the same main version; an update on the system that started the VM
-# last goes on. Without a version or a record that can be read, a start goes on.
+# last goes on. Without a version here or in the record, or a record that can be read, a start
+# goes on.
 function Get-PvmVersionStop {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4668,7 +4670,7 @@ function Get-PvmVersionStop {
         [AllowEmptyString()][string]$Version = '',
         [Parameter(Mandatory)][pscustomobject]$Record
     )
-    if (-not $Version -or $Record.State -ne 'Read' -or $Record.System -ceq (Get-PvmThisSystem) -or $Record.Version -eq $Version) { return '' }
+    if (-not $Version -or $Record.State -ne 'Read' -or -not $Record.Version -or $Record.System -ceq (Get-PvmThisSystem) -or $Record.Version -eq $Version) { return '' }
     $advice = if ([version]$Version -gt [version]$Record.Version) { 'Update VirtualBox on {Other} to {Version} and start {vm} there once; then it starts here too.' }
     else { 'Update VirtualBox on this PC to {Old}, then start {vm} again.' }
     Format-PvmMessage -Names $Context.Names -Values @{ Version = $Version; Other = (Get-PvmSystemName -Word $Record.System); Old = $Record.Version } -Template (
@@ -4676,9 +4678,10 @@ function Get-PvmVersionStop {
         'Both systems need the same main version of VirtualBox, so that neither writes {vm}''s files in a form the other cannot read. ' + $advice + ' Nothing was started.')
 }
 
-# Record that this system started the VM with VirtualBox's main version $Version, by a safe write
-# (Write-PvmFile) of the record (Get-PvmVirtualBoxRecordPath), unless it says so already or the
-# version is unknown. The record is only the launcher's note, so what a cut-off write of it left
+# Record that this system started the VM with VirtualBox's main version $Version, or the system
+# alone when the version is unknown, by a safe write (Write-PvmFile) of the record
+# (Get-PvmVirtualBoxRecordPath), unless it says so already. The saved state's system comes from the
+# record, so it is written also without a version. The record is only the launcher's note, so what a cut-off write of it left
 # beside it goes first, since the write states the truth now. The VM runs by then, so a write that
 # fails is logged to $Context.LogPath and the start goes on.
 function Write-PvmVirtualBoxRecord {
@@ -4687,9 +4690,9 @@ function Write-PvmVirtualBoxRecord {
         [Parameter(Mandatory)][pscustomobject]$Context,
         [AllowEmptyString()][string]$Version = ''
     )
-    if (-not $Version) { return }
     $path = Get-PvmVirtualBoxRecordPath -Context $Context
-    $bytes = [Text.Encoding]::ASCII.GetBytes("$(Get-PvmThisSystem) $Version`n")
+    $line = if ($Version) { "$(Get-PvmThisSystem) $Version" } else { Get-PvmThisSystem }
+    $bytes = [Text.Encoding]::ASCII.GetBytes("$line`n")
     try {
         if (Get-PvmLeftoverProblem -Path $path) {
             $copies = Get-PvmWriteCopyPath -Path $path
@@ -4753,7 +4756,9 @@ function Get-PvmVboxNetworkNeed {
 # host-only adapter of the PC (Get-PvmVboxNetworkNeed) that this PC lacks
 # (Invoke-PvmGetNetworkAdapterName, which names compare with on Linux exactly, on Windows in any
 # case), naming each one, else ''. VirtualBox would refuse the start with VERR_INTERNAL_ERROR and
-# name only the first. When this PC's adapters cannot be read, a start goes on.
+# name only the first. When this PC's adapters cannot be read, a start goes on. On Linux,
+# VirtualBox's background service makes its host-only adapters (vboxnet0, vboxnet1, ...) only when
+# it starts, after this check, so those names are not missing there.
 function Get-PvmAdapterStop {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4764,8 +4769,10 @@ function Get-PvmAdapterStop {
     $need = @(Get-PvmVboxNetworkNeed -Bytes $Bytes)
     if (-not $need.Count) { return '' }
     try { $have = @(Invoke-PvmGetNetworkAdapterName) } catch { return '' }
-    $comparison = if (Test-PvmLinuxHost) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
+    $linux = Test-PvmLinuxHost
+    $comparison = if ($linux) { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }
     $sentences = foreach ($adapter in $need) {
+        if ($linux -and $adapter.Kind -eq 'host-only' -and $adapter.Name -cmatch '\Avboxnet\d+\z') { continue }
         if (@($have | Where-Object { [string]::Equals("$_", $adapter.Name, $comparison) }).Count) { continue }
         $template = if ($adapter.Kind -eq 'bridged') { 'Network adapter {Number} of {vm} is bridged to "{Name}", which this PC does not have.' }
         else { 'Network adapter {Number} of {vm} uses the host-only adapter "{Name}", which this PC does not have.' }

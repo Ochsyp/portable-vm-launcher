@@ -272,9 +272,11 @@ All notable changes to this project are listed here. The format follows
   `VirtualBoxVbox`, or names it more than once; VirtualBox here has another main version than the
   other system started the VM with last; a saved state that the other system saved, before the
   question and before VirtualBox could refuse it and keep it as aborted-saved; a bridged or
-  host-only network adapter that this PC lacks. All of them come before any file is written, as do
-  a `.vbox` that is no UTF-8 text and moved paths that would not come back as written. The
-  launcher still starts nothing on Linux, so there the tests alone use this part for now.
+  host-only network adapter that this PC lacks (on Linux not `vboxnet0` and the like, which
+  VirtualBox's service makes when it starts). All of them come before any file is written, as do
+  a `.vbox` that is no UTF-8 text and moved paths that would not come back as written. A dry run
+  in VirtualBox now asks VBoxManage for its version. The launcher still starts nothing on Linux, so
+  there the tests alone use this part for now.
 
 ### Changed
 

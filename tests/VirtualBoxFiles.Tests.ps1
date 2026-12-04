@@ -344,6 +344,13 @@ Describe 'A state saved on the other system' {
         if ($Stops) { $said | Should -BeLike "The VM has a state saved by VirtualBox on $((Get-Culture).TextInfo.ToTitleCase($Started))*" } else { $said | Should -BeExactly '' }
     }
 
+    It 'takes the system from a record without a version too, on <This>' -ForEach @(@{ This = 'Windows'; Started = 'linux'; Other = 'Linux' }, @{ This = 'Linux'; Started = 'windows'; Other = 'Windows' }) {
+        Set-TestSystem $This
+        $record = [pscustomobject]@{ State = 'Read'; System = $Started; Version = '' }
+        $file = if ($Started -eq 'linux') { 'windows' } else { 'linux' }
+        Get-PvmSavedElsewhereStop -Context ([pscustomobject]@{ Names = $script:names }) -Bytes (Get-TestUtf8 (Get-TestVbox -System $file)) -Record $record | Should -BeLike "The VM has a state saved by VirtualBox on $Other*"
+    }
+
     It 'takes the .vbox''s last writer when the record is <State>' -ForEach @(@{ State = 'Missing' }, @{ State = 'Damaged' }) {
         Set-TestSystem Windows
         $record = [pscustomobject]@{ State = $State; System = ''; Version = '' }
@@ -390,7 +397,9 @@ Describe 'The main version of VirtualBox' {
             @{ Case = 'Windows line ends'; Text = "linux 7.2`r`n"; State = 'Read'; System = 'linux'; Version = '7.2' }
             @{ Case = 'no line end'; Text = 'linux 7.2'; State = 'Read'; System = 'linux'; Version = '7.2' }
             @{ Case = 'another word'; Text = "macosx 7.2`n"; State = 'Damaged'; System = ''; Version = '' }
-            @{ Case = 'no version'; Text = "windows`n"; State = 'Damaged'; System = ''; Version = '' }
+            @{ Case = 'no version'; Text = "windows`n"; State = 'Read'; System = 'windows'; Version = '' }
+            @{ Case = 'no version and no line end'; Text = 'linux'; State = 'Read'; System = 'linux'; Version = '' }
+            @{ Case = 'a space without a version'; Text = "windows `n"; State = 'Damaged'; System = ''; Version = '' }
             @{ Case = 'one number'; Text = "windows 7`n"; State = 'Damaged'; System = ''; Version = '' }
             @{ Case = 'two lines'; Text = "windows 7.2`nlinux 7.2`n"; State = 'Damaged'; System = ''; Version = '' }
             @{ Case = 'nothing'; Text = ''; State = 'Damaged'; System = ''; Version = '' }
@@ -455,9 +464,17 @@ Describe 'The main version of VirtualBox' {
             [IO.File]::ReadAllText($script:log) | Should -Match 'Removed what a cut-off write of the VirtualBox record left beside it'
         }
 
-        It 'writes nothing without a version' {
+        It 'is written without a version as the system alone on <System>, also over one with a version' -ForEach @(@{ System = 'Windows'; Word = 'windows' }, @{ System = 'Linux'; Word = 'linux' }) {
+            Set-TestSystem $System
             Write-PvmVirtualBoxRecord -Context $script:context -Version ''
-            $script:record | Should -Not -Exist
+            [IO.File]::ReadAllText($script:record) | Should -BeExactly "$Word`n"
+            $read = Read-PvmVirtualBoxRecord -Path $script:record
+            $read.State | Should -BeExactly 'Read'
+            $read.System | Should -BeExactly $Word
+            $read.Version | Should -BeExactly ''
+            [IO.File]::WriteAllText($script:record, "$Word 7.2`n")
+            Write-PvmVirtualBoxRecord -Context $script:context -Version ''
+            [IO.File]::ReadAllText($script:record) | Should -BeExactly "$Word`n"
         }
 
         It 'logs a write that fails, and goes on' {
@@ -497,6 +514,11 @@ Describe 'The main version of VirtualBox' {
         It 'lets a start go without a record it can read: <State>' -ForEach @(@{ State = 'Missing' }, @{ State = 'Damaged' }) {
             Set-TestSystem Windows
             Get-PvmVersionStop -Context $script:context -Version '7.3' -Record ([pscustomobject]@{ State = $State; System = ''; Version = '' }) | Should -BeExactly ''
+        }
+
+        It 'lets a start go after the other system without a version in the record, on <This>' -ForEach @(@{ This = 'Windows'; System = 'linux' }, @{ This = 'Linux'; System = 'windows' }) {
+            Set-TestSystem $This
+            Get-PvmVersionStop -Context $script:context -Version '7.3' -Record ([pscustomobject]@{ State = 'Read'; System = $System; Version = '' }) | Should -BeExactly ''
         }
     }
 }
@@ -550,9 +572,26 @@ Describe 'Network adapters that this PC lacks' {
         It 'name every adapter that this PC lacks' {
             Set-TestSystem Linux
             $script:have = @('lo', 'eth0')
-            $adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="ETH0"/></Adapter><Adapter slot="2" enabled="true"><HostOnlyInterface name="vboxnet0"/></Adapter>'
+            $adapters = '<Adapter slot="0" enabled="true"><BridgedInterface name="ETH0"/></Adapter><Adapter slot="2" enabled="true"><HostOnlyInterface name="Vboxnet0"/></Adapter>'
             Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters $adapters)) |
-                Should -BeExactly ('Network adapter 1 of the VM is bridged to "ETH0", which this PC does not have. Network adapter 3 of the VM uses the host-only adapter "vboxnet0", which this PC does not have.' + $script:end)
+                Should -BeExactly ('Network adapter 1 of the VM is bridged to "ETH0", which this PC does not have. Network adapter 3 of the VM uses the host-only adapter "Vboxnet0", which this PC does not have.' + $script:end)
+        }
+
+        It 'leave out on Linux the host-only adapters that VirtualBox''s service makes when it starts: <Name>' -ForEach @(@{ Name = 'vboxnet0' }, @{ Name = 'vboxnet12' }) {
+            Set-TestSystem Linux
+            $script:have = @('lo', 'eth0')
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters "<Adapter slot=`"2`" enabled=`"true`"><HostOnlyInterface name=`"$Name`"/></Adapter>")) | Should -BeExactly ''
+        }
+
+        It 'stop at such a name when it is <Case>' -ForEach @(
+            @{ Case = 'on Windows'; System = 'Windows'; Adapter = '<HostOnlyInterface name="vboxnet0"/>'; Expect = 'uses the host-only adapter "vboxnet0"' }
+            @{ Case = 'on Linux with more after the number'; System = 'Linux'; Adapter = '<HostOnlyInterface name="vboxnet0x"/>'; Expect = 'uses the host-only adapter "vboxnet0x"' }
+            @{ Case = 'bridged on Linux'; System = 'Linux'; Adapter = '<BridgedInterface name="vboxnet0"/>'; Expect = 'is bridged to "vboxnet0"' }
+        ) {
+            Set-TestSystem $System
+            $script:have = @('lo', 'eth0')
+            Get-PvmAdapterStop -Context $script:context -Bytes (Get-TestUtf8 (Get-TestVbox -Adapters "<Adapter slot=`"2`" enabled=`"true`">$Adapter</Adapter>")) |
+                Should -BeExactly ("Network adapter 3 of the VM $Expect, which this PC does not have." + $script:end)
         }
 
         It 'do not ask this PC for a VM with NAT only' {
