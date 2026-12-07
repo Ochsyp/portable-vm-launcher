@@ -263,7 +263,8 @@ still does. The deploy itself runs on Windows only.
 - Start it as your own user, never with sudo: VirtualBox would keep the VM's files as root's.
 - The first start after each plug-in asks for the administrator password once, in the system's
   "Authenticate" window with Cancel and Authenticate. It gives your user access to the stick's
-  whole disk until the stick is unplugged; nothing is installed on the PC.
+  whole disk until the stick is unplugged or ejected, or the PC restarts; nothing is installed on
+  the PC.
 - The read-only check runs on Linux too, from a clone of this repository and without the
   password, with the folder where the Data part is mounted:
 

@@ -238,7 +238,8 @@ Describe 'Launcher sources' {
         $linux | Should -Not -BeNullOrEmpty
         $words = ($linux -replace '\s+', ' ')
         foreach ($text in @('PowerShell 7.4 or newer (`pwsh`)', 'Without `pwsh` a double-click on the launcher file shows nothing', 'The deploy puts it there and marks it hidden',
-                'The deploy itself runs on Windows only', '"Authenticate" window with Cancel and Authenticate', 'pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>')) {
+                'The deploy itself runs on Windows only', '"Authenticate" window with Cancel and Authenticate', 'pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>',
+                'until the stick is unplugged or ejected, or the PC restarts')) {
             $words.Contains($text) | Should -BeTrue -Because $text
         }
         $readme | Should -Not -Match 'does not copy it yet'
