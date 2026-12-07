@@ -288,7 +288,7 @@ All notable changes to this project are listed here. The format follows
   such in the message; and a user named like one of VirtualBox's VM states keeps that state in the
   log.
 - The start on Linux, the second part of that step. `Start VM.desktop`, beside `Start VM.cmd`,
-  starts the same script from the folder it is in; the deploy tool does not copy it yet. On Linux
+  starts the same script from the folder it is in, and the deploy tool puts it there. On Linux
   the launcher runs as the user, takes the same lock, and stops a run as root, since VirtualBox
   would keep the VM's files as root's. After every check and before the first write it asks once per
   plug-in for the administrator password, through pkexec, which gives the user access to the stick's
@@ -298,6 +298,19 @@ All notable changes to this project are listed here. The format follows
   the stick's folder, the home folder and devices out of its log lines as the module does. The stop
   for an open partition of the VM says how to close it in the file manager and that Data is the one
   to open. A system other than Windows and Linux still stops with a plain message.
+- The deploy puts `Start VM.desktop` on the stick. Once the new launcher is in place, it writes the
+  clone's file at the stick's root through the safe write when it is missing or differs, and marks
+  it hidden, so Windows' Explorer does not show it. An equal file stays untouched, so the Linux
+  file manager keeps trusting it. The file never moves into `Launcher.previous`. A file there that
+  does not start the launcher, a folder, a link, a read-only file or a copy that a write left stops
+  the deploy before its first change. A deploy of the commit that `Launcher` holds only brings the
+  file in line, and a failure of this last write says that the new launcher is in place.
+- The read-only check runs on Linux, in PowerShell 7 from a clone and without the password. It
+  finds the stick folder below `/media` and `/run/media` or takes `-Target`, and reads the stick
+  through the launcher's own Linux steps. On Linux it also says whether the user may use the
+  stick's disk already, so that the next start asks for no password, and which partitions in the
+  VM's part of the stick are open. On both systems it reports VirtualBox's VM list for Linux and
+  which system started the VM last with VirtualBox.
 
 ### Changed
 
@@ -502,6 +515,9 @@ Compared with the launcher on a stick before the redesign:
   folder. A deploy that is cut off leaves the older copy as `Launcher.previous.remove`, and the
   next one finishes the removal or names the renames to do. A deploy of the commit that
   `Launcher` already holds stops before any change, so the earlier version stays.
+- On Linux, the stop for open partitions in the VM's part of the stick speaks of each one when
+  more than one is open. The stick check and the read-only check read the launcher's Linux log
+  lines by their kinds: the password step, the access, the record and the VM list for Linux.
 - VMware Workstation is found through the native registry key first, then the 32-bit one. Only
   VirtualBox's background service of your own Windows session makes a start wait, and its stop
   message says to close every VirtualBox window and wait until the service has ended. With

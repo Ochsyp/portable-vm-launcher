@@ -393,6 +393,24 @@ Describe 'The stick on Linux' {
             Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' | Should -BeLike '*is open on this PC (mounted)*'
         }
 
+        It 'stop a start with the steps for each one while two are mounted' {
+            $json = (Get-TestBlockJson -Vm @{ mountpoints = @('/media/user/vm part') }) | ConvertFrom-Json
+            $json.blockdevices[1].children[1].mountpoints = @('/media/user/second')
+            $script:blockJson = ConvertTo-Json -InputObject $json -Depth 8
+            Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' |
+                Should -BeExactly ('Partitions in the part of the stick that the VM uses are open on this PC (mounted), and the guest would write into them meanwhile. ' +
+                    'Close them: in the file manager, click the eject sign beside each one in the side pane. Of the stick, open only its Data part, where Start VM is. Then start the VM again. Nothing was started.')
+        }
+
+        It 'count a partition with two uses as one open part' {
+            $script:blockJson = Get-TestBlockJson -Vm @{ mountpoints = @('/media/user/vm part', '[SWAP]') }
+            $open = Get-PvmLinuxVmPartitionUse -Disk $script:disk -DataPartitionStart 2500000 -Names $script:names
+            $open.Open | Should -Be 1
+            $open.Uses | Should -BeExactly @('mounted', 'used as swap')
+            Get-PvmMountedStop -Context $script:context -Disk $script:disk -Program 'VirtualBox' |
+                Should -BeExactly 'A partition in the part of the stick that the VM uses is open on this PC (mounted, used as swap), and the guest would write into it meanwhile. Close it, then start the VM again. Nothing was started.'
+        }
+
         It 'stop a start when the stick is gone or another one by then: <Case>' -ForEach @(
             @{ Case = 'gone'; Json = '{"blockdevices": []}' }, @{ Case = 'plugged in again'; Json = '' }
         ) {

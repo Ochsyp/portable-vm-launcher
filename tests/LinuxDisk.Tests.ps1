@@ -89,6 +89,27 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         @(Get-ChildItem -LiteralPath $folder -Force).Count | Should -Be 1
     }
 
+    It 'gives the read-only check''s Linux lines for a stick folder on it: <Kind>' -ForEach @($script:sticks | Where-Object { $_.Kind -ne 'ext4-readonly' }) {
+        . (Join-Path $script:repoRoot 'tools/Test-StickState.ps1')
+        $folder = Join-Path $Mount ([guid]::NewGuid().ToString('N'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $folder 'Launcher'))
+        $null = [IO.Directory]::CreateDirectory((Join-Path $folder 'LauncherData'))
+        [IO.File]::WriteAllText((Join-Path $folder 'LauncherData/settings.psd1'), ((@('@{', '    SchemaVersion = 2', "    Hypervisor = 'VirtualBox'", "    StickMbrSignature = '5CA1AB1E'",
+                        '    StickSectors = 131072', '    VmSectors = 126976', '    DataPartitionStart = 34816', "    VirtualBoxVmUuid = '5ca1ab1e-0000-4000-8000-000000000001'",
+                        "    VirtualBoxHome = 'VirtualBox'", "    VirtualBoxVbox = 'VirtualBox\Test VM\Test VM.vbox'", "    VirtualBoxDisk = 'VirtualBox\Test VM\stick.vmdk'",
+                        "    VMwareVmx = 'VMware\Test VM.vmx'", "    VMwareDisk = 'VMware\stick.vmdk'", '}', '') -join "`n")))
+        $result = Invoke-StickState -RepositoryPath $script:repoRoot -Target $folder
+        $result.Lines | Should -Contain '  settings pass the launcher''s checks: yes'
+        $result.Lines | Should -Contain '  the stick is the configured one: yes'
+        # The runner's user may or may not use the test disk; either answer comes from test.
+        @($result.Lines | Where-Object { $_ -match '\A  this user may read and write the stick''s disk: (yes, so the next start asks for no password|no, so the next start asks for the administrator password)\z' }).Count | Should -Be 1
+        $result.Lines | Should -Contain "  partitions open in the VM's part of the stick: $(if ($Kind -eq 'ext4-vm-mounted') { 'mounted' } else { 'none' })"
+        $result.Lines | Should -Contain '  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it'
+        $result.Lines | Should -Contain '  record of the last start with VirtualBox names: none'
+        $result.Lines[-1] | Should -BeLike 'RESULT: *'
+        ($result.Lines -join "`n") | Should -Not -Match ([regex]::Escape($Mount))
+    }
+
     It 'refuses a write on a read-only mount and says why' {
         $mount = (@(Get-Content -LiteralPath $env:PVM_LOOP_DISK | Where-Object { $_ -like "ext4-readonly`t*" })[0] -split "`t")[1]
         $thrown = try { $null = Write-PvmFile -Path (Join-Path $mount 'a.vmdk') -Bytes ([byte[]](1)) } catch { $_ }

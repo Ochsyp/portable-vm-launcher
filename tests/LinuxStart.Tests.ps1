@@ -258,4 +258,11 @@ Describe 'The stop at a partition of the VM that is open on Linux' {
         $text = InModuleScope PortableVM -Parameters @{ Uses = $Uses } { param($Uses) Format-PvmOpenPartitionMessage -Names @{ VM = 'the VM'; Guest = 'the guest' } -Uses $Uses }
         $text | Should -BeExactly "A partition in the part of the stick that the VM uses is open on this PC ($($Uses -join ', ')), and the guest would write into it meanwhile. Close it, then start the VM again. Nothing was started."
     }
+
+    It 'speaks of each one when several are open: <Uses>' -ForEach @(@{ Uses = @('mounted') }, @{ Uses = @('mounted', 'used as swap') }) {
+        $text = InModuleScope PortableVM -Parameters @{ Uses = $Uses } { param($Uses) Format-PvmOpenPartitionMessage -Names @{ VM = 'the VM'; Guest = 'the guest' } -Uses $Uses -Open 2 }
+        $close = if ($Uses.Count -eq 1) { 'Close them: in the file manager, click the eject sign beside each one in the side pane. Of the stick, open only its Data part, where Start VM is. Then start the VM again.' }
+        else { 'Close them, then start the VM again.' }
+        $text | Should -BeExactly "Partitions in the part of the stick that the VM uses are open on this PC ($($Uses -join ', ')), and the guest would write into them meanwhile. $close Nothing was started."
+    }
 }

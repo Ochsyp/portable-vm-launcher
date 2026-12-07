@@ -1209,8 +1209,8 @@ function Get-PvmLinuxStickDevice {
 # Return how, on Linux, a part of the stick that the VM uses is open on this PC: Uses, the words
 # 'mounted', 'used as swap' or 'opened by LVM, RAID or encryption' for the disk $Disk
 # (Get-PvmLinuxStickDevice) itself and for its partitions that start before the sector
-# $DataPartitionStart; or Problem, the cause, when the stick is not the disk of that plug-in any
-# more. A partition that is mounted through a loop device, or read raw, does not show in lsblk. Throws a stop, naming the VM as $Names says, when Linux cannot say.
+# $DataPartitionStart, and Open, how many of those are open; or Problem, the cause, when the stick
+# is not the disk of that plug-in any more. A partition that is mounted through a loop device, or read raw, does not show in lsblk. Throws a stop, naming the VM as $Names says, when Linux cannot say.
 function Get-PvmLinuxVmPartitionUse {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1221,22 +1221,32 @@ function Get-PvmLinuxVmPartitionUse {
     )
     $stick = @(Get-PvmLinuxBlockDevice -Names $Names | Where-Object { "$(Get-PvmNodeField -Node $_ -Name 'kname' -Program 'lsblk')" -ceq "$($Disk.Number)" })
     if ($stick.Count -ne 1 -or (Get-PvmDiskSequence -Node $stick[0]) -cne $Disk.Sequence) {
-        return [pscustomobject]@{ Uses = @(); Problem = 'the stick was pulled out or plugged in again meanwhile' }
+        return [pscustomobject]@{ Uses = @(); Open = 0; Problem = 'the stick was pulled out or plugged in again meanwhile' }
     }
-    $uses = @(
-        foreach ($mount in @(Get-PvmNodeMount -Node $stick[0])) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
-        foreach ($child in @(Get-PvmNodeChild -Node $stick[0])) {
-            # What is opened straight from the whole disk is no partition, or has no start.
-            if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -cne 'part' -or $null -eq (Get-PvmNodeField -Node $child -Name 'start' -Program 'lsblk')) {
-                'opened by LVM, RAID or encryption'
-                continue
-            }
-            if ((Get-PvmNodeNumber -Node $child -Name 'start') -ge $DataPartitionStart) { continue }
-            foreach ($mount in @(Get-PvmNodeMount -Node $child)) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
-            if (@(Get-PvmNodeChild -Node $child).Count) { 'opened by LVM, RAID or encryption' }
+    # The uses of each part: the disk itself, a partition, or what holds the disk.
+    $parts = New-Object System.Collections.Generic.List[object]
+    $parts.Add(@(foreach ($mount in @(Get-PvmNodeMount -Node $stick[0])) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }))
+    foreach ($child in @(Get-PvmNodeChild -Node $stick[0])) {
+        # What is opened straight from the whole disk is no partition, or has no start.
+        if ("$(Get-PvmNodeField -Node $child -Name 'type' -Program 'lsblk')" -cne 'part' -or $null -eq (Get-PvmNodeField -Node $child -Name 'start' -Program 'lsblk')) {
+            $parts.Add(@('opened by LVM, RAID or encryption'))
+            continue
         }
-    )
-    [pscustomobject]@{ Uses = @($uses | Select-Object -Unique); Problem = '' }
+        if ((Get-PvmNodeNumber -Node $child -Name 'start') -ge $DataPartitionStart) { continue }
+        $parts.Add(@(
+                foreach ($mount in @(Get-PvmNodeMount -Node $child)) { if ($mount -ceq '[SWAP]') { 'used as swap' } else { 'mounted' } }
+                if (@(Get-PvmNodeChild -Node $child).Count) { 'opened by LVM, RAID or encryption' }
+            ))
+    }
+    $uses = @()
+    $open = 0
+    foreach ($part in $parts) {
+        if (@($part).Count) {
+            $open++
+            $uses += @($part)
+        }
+    }
+    [pscustomobject]@{ Uses = @($uses | Select-Object -Unique); Open = $open; Problem = '' }
 }
 
 # Return the message of the stop for a stick whose Data part Linux has mounted read-only, at
@@ -3667,7 +3677,7 @@ function Get-PvmMountedStop {
             return (Format-PvmMessage -Names $Context.Names -Values @{ Cause = $open.Problem } -Template 'The launcher cannot tell which partitions of the stick are open on this PC, because {Cause}. Nothing was started.')
         }
         if (-not $open.Uses.Count) { return }
-        return (Format-PvmOpenPartitionMessage -Names $Context.Names -Uses $open.Uses)
+        return (Format-PvmOpenPartitionMessage -Names $Context.Names -Uses $open.Uses -Open $open.Open)
     }
     if (-not (Test-PvmWindowsHost)) { return }
     $mounted = Get-PvmMountedVmPartition -Disk $Disk -DataPartitionStart $Context.Settings['DataPartitionStart']
@@ -3683,20 +3693,25 @@ function Get-PvmMountedStop {
 }
 
 # Return the message of the stop at a partition in the VM's part of the stick that is open on Linux
-# for the $Uses (Get-PvmLinuxVmPartitionUse). A file manager mounts such a partition when it is
-# clicked in its side pane, so a partition that is only mounted gets the steps to close it there.
+# for the $Uses and the number $Open of parts that are open (Get-PvmLinuxVmPartitionUse). A file manager
+# mounts such a partition when it is clicked in its side pane, so partitions that are only mounted
+# get the steps to close them there.
 function Format-PvmOpenPartitionMessage {
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][hashtable]$Names,
-        [Parameter(Mandatory)][string[]]$Uses
+        [Parameter(Mandatory)][string[]]$Uses,
+        [int]$Open = 1
     )
+    $several = $Open -gt 1
     $close = if (@($Uses).Count -eq 1 -and $Uses[0] -eq 'mounted') {
-        'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.'
-    } else { 'Close it, then start {vm} again.' }
-    Format-PvmMessage -Names $Names -Values @{ Uses = ($Uses -join ', ') } -Template (
-        'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. ' + $close + ' Nothing was started.')
+        if ($several) { 'Close them: in the file manager, click the eject sign beside each one in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
+        else { 'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
+    } elseif ($several) { 'Close them, then start {vm} again.' } else { 'Close it, then start {vm} again.' }
+    $first = if ($several) { 'Partitions in the part of the stick that {vm} uses are open on this PC ({Uses}), and {guest} would write into them meanwhile. ' }
+    else { 'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. ' }
+    Format-PvmMessage -Names $Names -Values @{ Uses = ($Uses -join ', ') } -Template ($first + $close + ' Nothing was started.')
 }
 
 # Return the places, such as E:\, where Windows has mounted a partition of the disk $Disk that

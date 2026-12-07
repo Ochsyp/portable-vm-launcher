@@ -51,13 +51,16 @@ $ErrorActionPreference = 'Stop'
 
 # vmware-vmx% also covers the debug and stats builds of VMware's VM process.
 $CompareVmProcessFilter = "Name LIKE 'vmware-vmx%' OR Name='VirtualBoxVM.exe' OR Name='VBoxHeadless.exe'"
+$CompareLinuxVmProcessNames = @('VirtualBoxVM', 'VBoxHeadless')
 # A .cmd that starts the launcher, as tools\Deploy-PortableVM.ps1 finds it.
 $CompareLauncherCmdPattern = '(?i)%~dp0\\?Launcher\\[^"\r\n]*\.ps1'
 $CompareCodeFiles = @('Start-PortableVM.ps1', 'PortableVM.psm1')
 $CompareCmdName = 'Start VM.cmd'
+# The launcher file for Linux, which a deploy keeps at the root equal to the clone's and hidden.
+$CompareDesktopName = 'Start VM.desktop'
 # Top-level names the listing shows as they are; any other name could be private.
 $CompareKnownNames = @('Launcher', 'Launcher.previous', 'Launcher.previous.remove', 'Launcher.new', 'LauncherData', 'LauncherData.new',
-    'Start VM.cmd', 'Start VM.cmd.new', 'VMware', 'VirtualBox', 'System Volume Information', '$RECYCLE.BIN')
+    'Start VM.cmd', 'Start VM.cmd.new', 'Start VM.desktop', 'VMware', 'VirtualBox', 'System Volume Information', '$RECYCLE.BIN')
 # Folders Windows keeps at a drive's root, which nobody else may read.
 $CompareSkippedNames = @('System Volume Information', '$RECYCLE.BIN')
 # What an earlier deploy or migration leaves when it stops.
@@ -86,22 +89,29 @@ function Test-CompareAdministrator {
     ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-# Return the names of the VM processes, VMware's or VirtualBox's, that run on this PC.
+# Return the names of the VM processes, VMware's or VirtualBox's, that run on this PC. Linux names
+# them without .exe, in its process list.
 function Get-CompareVmProcess {
     [CmdletBinding()]
     [OutputType([string])]
     param()
     Assert-CompareNotUnderTest -Name $MyInvocation.MyCommand.Name
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) {
+        return (Get-Process | Where-Object { $_.ProcessName -like 'vmware-vmx*' -or $CompareLinuxVmProcessNames -ccontains $_.ProcessName } | ForEach-Object { $_.ProcessName })
+    }
     Get-CimInstance -ClassName Win32_Process -Filter $CompareVmProcessFilter | ForEach-Object { $_.Name }
 }
 
-# Return the root folders of the drives that are ready, such as C:\.
+# Return the root folders of the drives that are ready, such as C:\; on Linux only the mounts
+# below /media and /run/media, where the system mounts a disk that is plugged in.
 function Get-CompareDriveRoot {
     [CmdletBinding()]
     [OutputType([string])]
     param()
     Assert-CompareNotUnderTest -Name $MyInvocation.MyCommand.Name
-    [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName }
+    $roots = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object { $_.RootDirectory.FullName }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) { $roots = $roots | Where-Object { $_ -like '/media/?*' -or $_ -like '/run/media/?*' } }
+    $roots
 }
 
 # Run git with $Arguments in the clone $RepositoryPath; return its Exit code and its Lines.
@@ -269,6 +279,14 @@ function Get-CompareKind {
         '^Note: the old version of .+ could not be removed at first, but is gone now$' { return 'note: an old version of a file went late' }
         '^Note: .* could not be (removed|put back)' { return 'note: a copy of a rewrite could not be removed or put back' }
         '^Asking for administrator rights$' { return 'asking for administrator rights' }
+        '^DRY RUN - would ask for the administrator password, ' { return 'a real start would ask for the administrator password' }
+        '^Asking for the administrator password, ' { return 'asking for the administrator password' }
+        '^Access to the stick''s disk given until it is unplugged$' { return 'access to the stick''s disk given' }
+        '^Could not record which VirtualBox starts the VM: ' { return 'note: the record of the VirtualBox start could not be written' }
+        '^Removed what a cut-off write of the VirtualBox record left beside it$' { return 'what a cut-off write of the VirtualBox record left was removed' }
+        '^DRY RUN - would add the VM to VirtualBox''s VM list for Linux$' { return 'would add the VM to the VM list for Linux' }
+        '^Added the VM to VirtualBox''s VM list for Linux$' { return 'added the VM to the VM list for Linux' }
+        '^DRY RUN - no (VMware|VirtualBox) disk file to point at the stick$' { return "no $($Matches[1]) disk file to point at the stick" }
         '^Waiting up to 30 s for ' { return 'waiting for VBoxSVC' }
         '^Stick found: ' { return 'stick found' }
         '^VM size OK: ' { return 'VM size OK' }
@@ -621,9 +639,11 @@ function Test-CompareBelow {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Folder
     )
-    $p = [IO.Path]::GetFullPath($Path).TrimEnd('\') + '\'
-    $f = [IO.Path]::GetFullPath($Folder).TrimEnd('\') + '\'
-    $p.StartsWith($f, [StringComparison]::OrdinalIgnoreCase)
+    $separator = [IO.Path]::DirectorySeparatorChar
+    $p = [IO.Path]::GetFullPath($Path).TrimEnd('\', '/') + $separator
+    $f = [IO.Path]::GetFullPath($Folder).TrimEnd('\', '/') + $separator
+    # Linux tells names apart by case.
+    $p.StartsWith($f, $(if ($separator -eq '/') { [StringComparison]::Ordinal } else { [StringComparison]::OrdinalIgnoreCase }))
 }
 
 # Return the state of the clone $RepositoryPath: Version, as git describe gives it and the deploy
@@ -933,9 +953,9 @@ function Invoke-CompareCheck {
 
     Add-CompareLine '--- Step 5: the folders and files'
     $afterDeploy = @(Get-CompareManifest -Target $Target)
-    $files = Get-CompareFileChange -Before $beforeDeploy -After $afterDeploy -Prefixes @('Launcher\', 'Launcher.previous\', $logs) -Names (@($CompareCmdName) + $cmds)
+    $files = Get-CompareFileChange -Before $beforeDeploy -After $afterDeploy -Prefixes @('Launcher\', 'Launcher.previous\', $logs) -Names (@($CompareCmdName, $CompareDesktopName) + $cmds)
     $changes = @($files.Changed) + @($files.Added) + @($files.Removed)
-    Add-CompareLine "  files outside the launcher folders, the launcher's .cmd and the logs: $($files.Changed.Count) changed, $($files.Added.Count) added, $($files.Removed.Count) removed, of $($files.Count)"
+    Add-CompareLine "  files outside the launcher folders, the launcher's .cmd, $CompareDesktopName and the logs: $($files.Changed.Count) changed, $($files.Added.Count) added, $($files.Removed.Count) removed, of $($files.Count)"
     if ($changes.Count) { $problems.Add("files outside the launcher folders changed, in: $(Get-CompareWhere -Paths $changes -Labels $Listing.Labels)") }
 
     # Launcher.previous holds what Launcher held, plus the launcher's .cmd files from the root.
@@ -955,13 +975,20 @@ function Invoke-CompareCheck {
     $cmdSame = $cmdRow.Count -eq 1 -and $cmdRow[0].Hash -ceq (Get-CompareHash -Path (Join-Path $RepositoryPath $CompareCmdName))
     Add-CompareLine "  Launcher and $CompareCmdName are the clone's: $(if ($launcherSame -and $cmdSame) { 'yes' } else { 'no' })"
     if (-not ($launcherSame -and $cmdSame)) { $problems.Add("Launcher or $CompareCmdName is not the clone's after the deploy") }
+    # The launcher file for Linux is the clone's and hidden, so that Windows' Explorer does not show it.
+    $desktopRow = @($afterDeploy | Where-Object { $_.Path -eq $CompareDesktopName })
+    $desktopPath = Join-Path $Target $CompareDesktopName
+    $desktopSame = $desktopRow.Count -eq 1 -and $desktopRow[0].Hash -ceq (Get-CompareHash -Path (Join-Path $RepositoryPath $CompareDesktopName)) -and
+    [IO.File]::GetAttributes($desktopPath).HasFlag([IO.FileAttributes]::Hidden)
+    Add-CompareLine "  $CompareDesktopName is the clone's and hidden: $(if ($desktopSame) { 'yes' } else { 'no' })"
+    if (-not $desktopSame) { $problems.Add("$CompareDesktopName is not the clone's, or not hidden, after the deploy") }
 
-    # The top-level names are those of the listing, apart from the launcher's .cmd files and
-    # Launcher.previous.
-    $expectedTop = @(@($topBefore | Where-Object { $cmds -notcontains $_ }) + @($CompareCmdName, 'Launcher.previous') | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique)
+    # The top-level names are those of the listing, apart from the launcher's .cmd files,
+    # Launcher.previous and the launcher file for Linux.
+    $expectedTop = @(@($topBefore | Where-Object { $cmds -notcontains $_ }) + @($CompareCmdName, $CompareDesktopName, 'Launcher.previous') | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique)
     $topAfter = @(Get-ChildItem -LiteralPath $Target -Force -Name | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique)
     $topSame = ($expectedTop -join '|') -ceq ($topAfter -join '|')
-    Add-CompareLine "  the top-level folders and files are those of the listing, apart from Launcher.previous and the launcher's .cmd: $(if ($topSame) { 'yes' } else { 'no' })"
+    Add-CompareLine "  the top-level folders and files are those of the listing, apart from Launcher.previous, the launcher's .cmd and $($CompareDesktopName): $(if ($topSame) { 'yes' } else { 'no' })"
     if (-not $topSame) { $problems.Add('the top-level folders and files after the deploy are not those of the listing') }
     $leftAfter = @(Get-CompareLeftover -Target $Target -Manifest $afterDeploy)
     if ($leftAfter.Count) { $problems.Add("the deploy left $($leftAfter -join ', ')") }
