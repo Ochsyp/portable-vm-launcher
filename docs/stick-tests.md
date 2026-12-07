@@ -230,9 +230,9 @@ second window and prints that window's result. It starts no VM. Then it:
 5. runs the same dry run again and compares the two line by line, apart from the version line,
    the `Timings:` line, a wait line and the note on a log moved aside;
 6. checks that `Launcher.previous` holds what `Launcher` held, that `Launcher` and
-   `Start VM.cmd` are the clone's, that every other file has its old hash, apart from the log,
-   and that the top-level names are those of the listing, apart from `Launcher.previous` and
-   the launcher's `.cmd`.
+   `Start VM.cmd` are the clone's, that `Start VM.desktop` is the clone's and hidden, that every
+   other file has its old hash, apart from the log, and that the top-level names are those of
+   the listing, apart from `Launcher.previous`, the launcher's `.cmd` and `Start VM.desktop`.
 
 The last line is `RESULT: PASSED - ...` or `RESULT: FAILED - <reason>`, with exit code 0 or 1.
 The output names kinds of log lines, such as `stick found` or `using VMware`, and counts. A line
@@ -281,11 +281,19 @@ VM start, before a deploy, or whenever something looks wrong:
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
 ```
 
-Without `-Target` it finds the stick folder as the dry-run check does. Each line is a check and a
-kind, a yes or no, or a count:
+On Linux it runs in PowerShell 7 from a clone, without the administrator password:
+
+```text
+pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
+```
+
+Without `-Target` it finds the stick folder as the dry-run check does, and on Linux below
+`/media` and `/run/media`. Each line is a check and a kind, a yes or no, or a count:
 
 - whether the settings pass the launcher's checks, and whether the stick is the configured one
-  (unknown when Windows does not say which disk it is);
+  (unknown when the system does not say which disk it is);
+- on Linux, whether the user may read and write the stick's disk already, so that the next start
+  asks for no password, which the system's program `test` tells without opening the disk;
 - writes that did not finish (not counting what a guided fix put aside), whether the next start
   would ask about or stop at one, and what a deploy left;
 - for the VMware and VirtualBox disk files, the `.vbox` file and `VirtualBox.xml`: whether each
@@ -294,6 +302,10 @@ kind, a yes or no, or a count:
 - whether each disk file points at the stick, and if not, why the next start rewrites it, in the
   same words as the log;
 - saved states in VMware and VirtualBox;
+- on Linux, which partitions in the VM's part of the stick are open (mounted, used as swap, or
+  opened by LVM, RAID or encryption); on Windows, how many are mounted;
+- whether VirtualBox's VM list for Linux is there and names the VM, and which system the record
+  of the last start with VirtualBox names, with or without VirtualBox's main version;
 - the last run in the log: a start or a dry run, how many days ago, the program it used, its end,
   whether it stopped, the kinds of its lines, and whether a declined request for administrator
   rights or a stop without a run came after it.

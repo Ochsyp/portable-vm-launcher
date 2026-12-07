@@ -61,14 +61,23 @@ BeforeAll {
             })
     }
 
-    # Create the fake clone TestDrive\clone: the real module, a stand-in launcher script and
-    # Start VM.cmd.
+    # Create the fake clone TestDrive\clone: the real module, a stand-in launcher script,
+    # Start VM.cmd and the real Start VM.desktop.
     function Initialize-TestClone {
         $script:clone = Join-Path $TestDrive 'clone'
         Remove-Item -LiteralPath $script:clone -Recurse -Force -ErrorAction SilentlyContinue
         Write-TestFile -Path (Join-Path $script:clone 'src\Start-PortableVM.ps1') -Text "# new script`r`n"
         Copy-Item -LiteralPath (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Destination (Join-Path $script:clone 'src\PortableVM.psm1')
         Write-TestFile -Path (Join-Path $script:clone 'Start VM.cmd') -Text "@echo off`r`nstart `"`" -File `"%~dp0Launcher\Start-PortableVM.ps1`"`r`n"
+        Copy-Item -LiteralPath (Join-Path $script:repoRoot 'Start VM.desktop') -Destination (Join-Path $script:clone 'Start VM.desktop')
+    }
+
+    # Put the clone's Start VM.desktop at the stick folder $Root, marked hidden, as a deploy leaves it.
+    function Add-TestDesktop {
+        param([string]$Root)
+        $path = Join-Path $Root 'Start VM.desktop'
+        [IO.File]::Copy((Join-Path $script:clone 'Start VM.desktop'), $path)
+        [IO.File]::SetAttributes($path, [IO.FileAttributes]::Hidden)
     }
 
     # Return a .vbox text for the VM, with $Machine added to its Machine element and $Body inside it.
@@ -144,6 +153,7 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
         Write-TestFile -Path (Join-Path $script:target 'Start Old.cmd') -Text "@echo off`r`nstart `"`" -File `"%~dp0LAUNCHER\Old-Launcher.ps1`"`r`n"
         Write-TestFile -Path (Join-Path $script:target 'Other.cmd') -Text "@echo off`r`nrem reads %~dp0Launcher\launcher.log`r`n"
         Write-TestFile -Path (Join-Path $script:target 'VMware\Test VM.vmx') -Text "displayName = `"Test VM`"`r`n"
+        Add-TestDesktop -Root $script:target
         Mock Get-DeployVmProcess { @() }
         Mock Get-DeployVersion { 'v0.0.0-test' }
     }
@@ -389,6 +399,154 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
     }
 }
 
+Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
+    BeforeEach {
+        Initialize-TestClone
+        $script:target = Join-Path $TestDrive 'target'
+        Remove-Item -LiteralPath $script:target -Recurse -Force -ErrorAction SilentlyContinue
+        Write-TestFile -Path (Join-Path $script:target 'LauncherData\settings.psd1') -Text (Get-TestSchema2Text)
+        Write-TestFile -Path (Join-Path $script:target 'Launcher\Old-Launcher.ps1') -Text "# old script`r`n"
+        $script:desktop = Join-Path $script:target 'Start VM.desktop'
+        $script:cloneDesktop = [IO.File]::ReadAllBytes((Join-Path $script:clone 'Start VM.desktop'))
+        Mock Get-DeployVmProcess { @() }
+        Mock Get-DeployVersion { 'v0.0.0-test' }
+
+        # Return whether the target's Start VM.desktop holds the clone's bytes and is marked hidden.
+        function Test-TestDesktop {
+            ([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:desktop)) -ceq [Convert]::ToBase64String($script:cloneDesktop)) -and
+            [IO.File]::GetAttributes($script:desktop).HasFlag([IO.FileAttributes]::Hidden)
+        }
+    }
+
+    It 'writes it, hidden, beside Start VM.cmd when the stick has none' {
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'Write'
+        Test-TestDesktop | Should -BeTrue
+        Join-Path $script:target 'Start VM.cmd' | Should -Exist
+        Join-Path $script:target 'Launcher.previous\Start VM.desktop' | Should -Not -Exist
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop written at the stick's root, hidden on Windows."
+    }
+
+    It 'writes it on an install too' {
+        Remove-Item -LiteralPath (Join-Path $script:target 'Launcher') -Recurse
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Mode | Should -BeExactly 'Install'
+        Test-TestDesktop | Should -BeTrue
+        Format-DeployReport -Result $result | Should -BeExactly @('deployed v0.0.0-test (Install).', "Start VM.desktop written at the stick's root, hidden on Windows.")
+    }
+
+    It 'replaces one that starts the launcher but differs from the clone''s' {
+        [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=sh -c 'exec pwsh -File `"`${1%%/*}/Launcher/Start-PortableVM.ps1`"' sh %k`n# older`n")
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'Replace'
+        Test-TestDesktop | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:target -Force -Name | Where-Object { $_ -like 'Start VM.desktop*' }) | Should -BeExactly @('Start VM.desktop')
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop replaced with the clone's, hidden on Windows."
+    }
+
+    It 'replaces an older one that an earlier deploy marked hidden' {
+        [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=sh -c 'exec pwsh -File `"`${1%%/*}/Launcher/Start-PortableVM.ps1`"' sh %k`n# older`n")
+        [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Hidden)
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'Replace'
+        $result.DesktopOldStays | Should -BeFalse
+        Test-TestDesktop | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:target -Force -Name | Where-Object { $_ -like 'Start VM.desktop*' }) | Should -BeExactly @('Start VM.desktop')
+    }
+
+    It 'says so when the old version of a replaced one stays beside it' {
+        [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=sh -c 'exec pwsh -File `"`${1%%/*}/Launcher/Start-PortableVM.ps1`"' sh %k`n# older`n")
+        # A program holds the old version longer than the safe write waits. The module stays as
+        # loaded here, so that its mocks hold during the deploy.
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020) } -ParameterFilter {
+            $Path -like '*Start VM.desktop.pvm-old'
+        }
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.DesktopOldStays | Should -BeTrue
+        Test-TestDesktop | Should -BeTrue
+        @(Format-DeployReport -Result $result)[-2..-1] | Should -BeExactly @(
+            "Start VM.desktop replaced with the clone's, hidden on Windows."
+            "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy.")
+    }
+
+    It 'leaves the clone''s own file untouched, writing nothing to it' {
+        Add-TestDesktop -Root $script:target
+        $written = (Get-Item -LiteralPath $script:desktop -Force).LastWriteTimeUtc
+        Start-Sleep -Milliseconds 50
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'None'
+        Test-TestDesktop | Should -BeTrue
+        (Get-Item -LiteralPath $script:desktop -Force).LastWriteTimeUtc | Should -Be $written
+        @(Format-DeployReport -Result $result | Where-Object { $_ -like '*Start VM.desktop*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'does only this step on the commit that Launcher holds, when the file is <Case>' -ForEach @(
+        @{ Case = 'missing'; Setup = { Remove-Item -LiteralPath $script:desktop -Force }; Step = 'Write'; Line = "Start VM.desktop written at the stick's root, hidden on Windows." }
+        @{ Case = 'not hidden'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal) }; Step = 'Hide'; Line = "Start VM.desktop marked hidden on Windows; its content is the clone's." }
+        @{ Case = 'changed'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal); [IO.File]::AppendAllText($script:desktop, "# changed`n") }; Step = 'Replace'; Line = "Start VM.desktop replaced with the clone's, hidden on Windows." }
+    ) {
+        # An install first, so that Launcher.previous holds nothing a deploy did not write.
+        Remove-Item -LiteralPath (Join-Path $script:target 'Launcher') -Recurse
+        $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        & $Setup
+        $launcher = Get-TestTree -Root (Join-Path $script:target 'Launcher')
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Mode | Should -BeExactly 'Desktop'
+        $result.Desktop | Should -BeExactly $Step
+        Test-TestDesktop | Should -BeTrue
+        Get-TestTree -Root (Join-Path $script:target 'Launcher') | Should -BeExactly $launcher
+        Join-Path $script:target 'Launcher.previous' | Should -Not -Exist
+        Format-DeployReport -Result $result | Should -BeExactly @("Launcher already holds v0.0.0-test, file for file the clone's.", $Line)
+    }
+
+    It 'still refuses the commit that Launcher holds when the file is the clone''s, changing nothing' {
+        Remove-Item -LiteralPath (Join-Path $script:target 'Launcher') -Recurse
+        $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $before = Get-TestTree -Root $script:target
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } |
+            Should -Throw -ExpectedMessage 'Launcher already holds v0.0.0-test, file for file the commit this deploy would write, so nothing was changed*'
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+    }
+
+    It 'refuses <Case>, before it changes anything' -ForEach @(
+        @{ Case = 'a Start VM.desktop that does not start the launcher'; Setup = { [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=firefox`n") }; Message = "'Start VM.desktop' at the target does not start the launcher. Move it away first." }
+        @{ Case = 'a folder named Start VM.desktop'; Setup = { $null = New-Item -ItemType Directory -Path $script:desktop }; Message = "'Start VM.desktop' at the target is a folder, a link or read-only, so nothing was changed. Move it away first." }
+        @{ Case = 'a read-only Start VM.desktop'; Setup = { Add-TestDesktop -Root $script:target; [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]'Hidden, ReadOnly') }; Message = "'Start VM.desktop' at the target is a folder, a link or read-only, so nothing was changed. Move it away first." }
+        @{ Case = 'the new version of a write that did not finish'; Setup = { Write-TestFile -Path "$script:desktop.pvm-tmp" -Text 'x' }; Message = "'Start VM.desktop.pvm-tmp' is left from a write of 'Start VM.desktop' that did not finish, and nothing was changed. Remove it, then run the same command again: the deploy writes 'Start VM.desktop' from the clone." }
+        @{ Case = 'the old version of a write that did not finish'; Setup = { Write-TestFile -Path "$script:desktop.pvm-old" -Text 'x' }; Message = "'Start VM.desktop.pvm-old' is left from a write of 'Start VM.desktop' that did not finish, and nothing was changed.*" }
+    ) {
+        & $Setup
+        $before = Get-TestTree -Root $script:target
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } | Should -Throw -ExpectedMessage $Message
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+        if (Test-Path -LiteralPath $script:desktop -PathType Leaf) { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal) }
+    }
+
+    It 'refuses a clone without Start VM.desktop' {
+        Remove-Item -LiteralPath (Join-Path $script:clone 'Start VM.desktop')
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } | Should -Throw -ExpectedMessage 'The clone has no Start VM.desktop.'
+    }
+
+    It 'only plans it under -WhatIf' {
+        $before = Get-TestTree -Root $script:target
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -WhatIf
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop would be written at the stick's root, hidden on Windows."
+    }
+
+    It 'says that the launcher is in place when the file cannot be written' {
+        Mock Write-DeployDesktopFile { throw [UnauthorizedAccessException]::new('denied') }
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } |
+            Should -Throw -ExpectedMessage "The launcher v0.0.0-test is in place, but 'Start VM.desktop', which starts it on Linux, could not be written or marked hidden. Run the same command again, or copy the clone's 'Start VM.desktop' to the stick's root by hand.*"
+        Join-Path $script:target 'Launcher.previous\Old-Launcher.ps1' | Should -Exist
+        Join-Path $script:target 'Launcher\VERSION' | Should -Exist
+    }
+}
+
 Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
     BeforeAll {
         # Write the folder $Path as a deploy of version $Version leaves it, with the clone's .cmd
@@ -436,6 +594,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
         Initialize-TestOwnCopy -Path (Join-Path $script:target 'Launcher') -Version 'v1' -NoCmd
         Initialize-TestOwnCopy -Path (Join-Path $script:target 'Launcher.previous') -Version 'v0'
         [IO.File]::Copy((Join-Path $script:clone 'Start VM.cmd'), (Join-Path $script:target 'Start VM.cmd'))
+        Add-TestDesktop -Root $script:target
         $script:previous = Join-Path $script:target 'Launcher.previous'
         $script:removal = Join-Path $script:target 'Launcher.previous.remove'
         Mock Get-DeployVmProcess { @() }
@@ -450,7 +609,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
 
     It 'replaces the copy two versions old, and reports what it holds and what it removed' {
         $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
-        Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'VMware')
+        Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'Start VM.desktop', 'VMware')
         Get-TestVersion -Name 'Launcher' | Should -BeExactly 'v2'
         Get-TestVersion -Name 'Launcher.previous' | Should -BeExactly 'v1'
         Format-DeployReport -Result $result | Should -BeExactly @(
@@ -466,7 +625,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
         Mock Get-DeployVersion { 'v3' }
         $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
         $result.Applied | Should -BeTrue
-        Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'VMware')
+        Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'Start VM.desktop', 'VMware')
         Get-TestVersion -Name 'Launcher' | Should -BeExactly 'v3'
         Get-TestVersion -Name 'Launcher.previous' | Should -BeExactly 'v2'
     }
@@ -720,7 +879,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
             Initialize-TestOwnCopy -Path (Join-Path $script:target 'Launcher') -Version 'v1b' -NoCmd
             [IO.File]::Copy((Join-Path $script:target 'Start VM.cmd'), (Join-Path $script:previous 'Start VM.cmd'))
             $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
-            Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'VMware')
+            Get-TestTargetName | Should -BeExactly @('Launcher', 'Launcher.previous', 'LauncherData', 'Start VM.cmd', 'Start VM.desktop', 'VMware')
             Get-TestVersion -Name 'Launcher' | Should -BeExactly 'v2'
             Get-TestVersion -Name 'Launcher.previous' | Should -BeExactly 'v1b'
             $lines = @(Format-DeployReport -Result $result)
@@ -892,6 +1051,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         # copies it kept beside the files it rewrote.
         Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSettingsText)
         Write-TestFile -Path (Join-Path $script:target 'Launcher\launcher.log') -Text "old log line`r`n"
+        Add-TestDesktop -Root $script:target
         Write-TestFile -Path (Join-Path $script:target 'Launcher\Start-PortableVM.ps1') -Text "# old script`r`n"
         Write-TestFile -Path (Join-Path $script:target 'Start VM.cmd') -Text "@echo off`r`nstart `"`" -File `"%~dp0Launcher\Start-PortableVM.ps1`"`r`n"
         Write-TestFile -Path (Join-Path $script:target 'VMware\Test VM.vmx') -Text "displayName = `"Test VM`"`r`n"
@@ -1761,8 +1921,25 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = "Note: stick.vmdk could not be read once more after VirtualBox's background service ended: Could not find file."; Kind = 'note: a disk file could not be read once more' }
         @{ Message = "Note: VirtualBox's background service still ran 60 s after the VM ended, so the launcher read stick.vmdk once more without waiting longer"; Kind = 'note: the background service still ran after the VM ended' }
         @{ Message = 'Note: VBoxManage could not tell its version: x'; Kind = 'note: VBoxManage could not tell its version' }
+        @{ Message = 'DRY RUN - would ask for the administrator password, for access to the stick''s disk'; Kind = 'a real start would ask for the administrator password' }
+        @{ Message = 'Asking for the administrator password, for access to the stick''s disk until it is unplugged'; Kind = 'asking for the administrator password' }
+        @{ Message = 'Access to the stick''s disk given until it is unplugged'; Kind = 'access to the stick''s disk given' }
+        @{ Message = 'Could not record which VirtualBox starts the VM: Kelda'; Kind = 'note: the record of the VirtualBox start could not be written' }
+        @{ Message = 'Removed what a cut-off write of the VirtualBox record left beside it'; Kind = 'what a cut-off write of the VirtualBox record left was removed' }
+        @{ Message = 'DRY RUN - would add the VM to VirtualBox''s VM list for Linux'; Kind = 'would add the VM to the VM list for Linux' }
+        @{ Message = 'Added the VM to VirtualBox''s VM list for Linux'; Kind = 'added the VM to the VM list for Linux' }
+        @{ Message = 'DRY RUN - would start VM {5ca1ab1e-0000-4000-8000-000000000001} with VirtualBox (/usr/lib/virtualbox)'; Kind = 'would start with VirtualBox' }
+        @{ Message = 'DRY RUN - no VirtualBox disk file to point at the stick'; Kind = 'no VirtualBox disk file to point at the stick' }
+        @{ Message = 'DRY RUN - no VMware disk file to point at the stick'; Kind = 'no VMware disk file to point at the stick' }
     ) {
         Get-CompareKind -Message $Message -Version 'v2' | Should -BeExactly $Kind
+    }
+
+    It 'tells a path below a folder from one beside it, with the separator of this system' {
+        $root = Join-Path $TestDrive 'clone'
+        Test-CompareBelow -Path (Join-Path (Join-Path $root 'a') 'b') -Folder $root | Should -BeTrue
+        Test-CompareBelow -Path $root -Folder ($root + [IO.Path]::DirectorySeparatorChar) | Should -BeTrue
+        Test-CompareBelow -Path ($root + 'x') -Folder $root | Should -BeFalse
     }
 
     It 'shows no text of an unknown line, a stop, an error line or a would-stop' {
@@ -2385,7 +2562,7 @@ Describe 'Compare-StickDryRun: a full run with a stand-in for the PC' -Tag 'Wind
         $script:gitClone = Join-Path $TestDrive 'gitclone'
         $script:remote = Join-Path $TestDrive 'remote.git'
         $null = New-Item -ItemType Directory -Path (Join-Path $script:gitClone 'src') -Force
-        foreach ($name in 'src\Start-PortableVM.ps1', 'src\PortableVM.psm1', 'Start VM.cmd') {
+        foreach ($name in 'src\Start-PortableVM.ps1', 'src\PortableVM.psm1', 'Start VM.cmd', 'Start VM.desktop') {
             [IO.File]::Copy((Join-Path $script:repoRoot $name), (Join-Path $script:gitClone $name))
         }
         Invoke-TestGit -Path $TestDrive -Arguments @('init', '-q', '--bare', $script:remote)
@@ -2637,8 +2814,90 @@ Describe 'Test-StickState' -Tag 'WindowsOnly' {
                 '  VirtualBox.xml: found'
                 '  VMware saved state: no'
                 '  VirtualBox saved state: no'
+                '  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it'
+                '  record of the last start with VirtualBox names: none'
                 '  last run in the log: none'
             )) { $result.Lines | Should -Contain $line }
+        @($result.Lines | Where-Object { $_ -like '*may read and write the stick*' -or $_ -like '*partitions open in*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'reports VirtualBox''s VM list for Linux and the record of the last start: <Case>' -ForEach @(
+        @{ Case = 'a list that names the VM, a record with a version'; List = 'uuid="{5ca1ab1e-0000-4000-8000-000000000001}"'; Record = "linux 7.2`n"
+            Lines = @('  VirtualBox''s VM list for Linux: found, and it names the VM', '  record of the last start with VirtualBox names: Linux, with VirtualBox''s main version') }
+        @{ Case = 'a list without the VM, a record without a version'; List = ''; Record = 'windows'
+            Lines = @('  VirtualBox''s VM list for Linux: found, but it does not name the VM; the next start on Linux adds it', '  record of the last start with VirtualBox names: Windows, without VirtualBox''s main version') }
+        @{ Case = 'a damaged record'; List = $null; Record = 'kelda 9.9'
+            Lines = @('  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it', '  record of the last start with VirtualBox names: unknown, since it cannot be read or a write of it did not finish') }
+    ) {
+        if ($null -ne $List) {
+            $entry = if ($List) { "    <MachineEntry $List src=`"/media/user/STICK/VirtualBox/Test VM/Test VM.vbox`"/>" } else { '' }
+            Write-TestFile -Path (Join-Path $script:stateStick 'VirtualBox-linux\VirtualBox.xml') -Text ((@('<?xml version="1.0"?>', '<VirtualBox xmlns="http://www.virtualbox.org/" version="1.12-linux">',
+                            '  <Global><MachineRegistry>', $entry, '  </MachineRegistry></Global>', '</VirtualBox>', '') -join "`n"))
+        }
+        Write-TestFile -Path (Join-Path $script:stateStick 'LauncherData\state\virtualbox.txt') -Text $Record
+        $result = Invoke-StateCheck
+        foreach ($line in $Lines) { $result.Lines | Should -Contain $line }
+        $result.ExitCode | Should -Be 0
+        ($result.Lines -join "`n") | Should -Not -MatchExactly 'kelda|9\.9|7\.2|5ca1ab1e|STICK'
+    }
+
+    Context 'on Linux, through the launcher''s Linux pieces' {
+        BeforeEach {
+            # The tool's own calls see Linux; the launcher's pieces below are its test doubles.
+            Mock Test-PvmLinuxHost { $true }
+            Mock Get-PvmStickLocation { [pscustomobject]@{ Kind = 'MountPoint'; Letter = ''; Path = $Root; Mount = '/media/user/STICK'; Source = '/dev/sdq3'; Device = '65:3'; FileSystem = 'ntfs3'; ReadOnly = $false } }
+            Mock Get-PvmStickDevice { [pscustomobject]@{ Partition = [pscustomobject]@{ Offset = [int64]2500000 * 512; Size = [int64]1400000 * 512 }; Disk = [pscustomobject]@{ Number = 'sdq'; Sequence = '31' }; Device = '/dev/sdq' } }
+            Mock Get-PvmStickProblem {}
+            Mock Invoke-PvmTestDeviceAccess { $true }
+            Mock Get-PvmLinuxVmPartitionUse { [pscustomobject]@{ Uses = @(); Open = 0; Problem = '' } }
+            Mock Get-PvmMountedVmPartition { throw 'Windows only' }
+        }
+
+        It 'says that the next start asks for no password, and that no partition of the VM is open' {
+            $result = Invoke-StateCheck
+            foreach ($line in @(
+                    '  the stick is the configured one: yes'
+                    '  this user may read and write the stick''s disk: yes, so the next start asks for no password'
+                    '  partitions open in the VM''s part of the stick: none'
+                    '  VMware disk file points at the stick: not checked on Linux, where the launcher starts only VirtualBox'
+                    '  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it'
+                )) { $result.Lines | Should -Contain $line }
+            @($result.Lines | Where-Object { $_ -like '*partitions mounted in*' }) | Should -BeNullOrEmpty
+            Should -Invoke Invoke-PvmTestDeviceAccess -Times 1 -Exactly -ParameterFilter { $Path -ceq '/dev/sdq' }
+            Should -Invoke Get-PvmLinuxVmPartitionUse -Times 1 -Exactly -ParameterFilter { $DataPartitionStart -eq 2500000 -and $Disk.Number -ceq 'sdq' }
+            ($result.Lines -join "`n") | Should -Not -MatchExactly 'sdq|STICK|65:3'
+        }
+
+        It 'says that the next start asks for the password, and needs attention for open partitions' {
+            Mock Invoke-PvmTestDeviceAccess { $false }
+            Mock Get-PvmLinuxVmPartitionUse { [pscustomobject]@{ Uses = @('mounted', 'used as swap'); Open = 2; Problem = '' } }
+            $result = Invoke-StateCheck
+            $result.Lines | Should -Contain '  this user may read and write the stick''s disk: no, so the next start asks for the administrator password'
+            $result.Lines | Should -Contain '  partitions open in the VM''s part of the stick: mounted, used as swap'
+            $result.ExitCode | Should -Be 1
+            $result.Lines[-1] | Should -BeExactly 'RESULT: ATTENTION - a stick partition open in the VM''s part'
+        }
+
+        It 'says why it cannot tell: <Case>' -ForEach @(
+            @{ Case = 'a folder on no disk that Linux mounted'; Setup = { Mock Get-PvmStickLocation { $null } }; Why = 'since the stick folder is not on a partition of a disk that Linux mounted' }
+            @{ Case = 'Linux cannot say'; Setup = { Mock Get-PvmStickDevice { throw 'lsblk' } }; Why = 'since Linux did not say which disk the stick is' }
+            @{ Case = 'another stick'; Setup = { Mock Get-PvmStickProblem { 'another stick' } }; Why = 'since the stick is not the configured one' }
+        ) {
+            & $Setup
+            $result = Invoke-StateCheck
+            $result.Lines | Should -Contain "  this user may read and write the stick's disk: unknown, $Why"
+            $result.Lines | Should -Contain "  partitions open in the VM's part of the stick: unknown, $Why"
+            Should -Invoke Invoke-PvmTestDeviceAccess -Times 0 -Exactly
+        }
+
+        It 'says when the stick was plugged in again, or the system''s program test is missing' {
+            Mock Invoke-PvmTestDeviceAccess { throw 'This PC has no program test in /usr/bin or /bin.' }
+            Mock Get-PvmLinuxVmPartitionUse { [pscustomobject]@{ Uses = @(); Open = 0; Problem = 'the stick was pulled out or plugged in again meanwhile' } }
+            $result = Invoke-StateCheck
+            $result.Lines | Should -Contain '  this user may read and write the stick''s disk: unknown, since this PC has no program test'
+            $result.Lines | Should -Contain '  partitions open in the VM''s part of the stick: unknown, since the stick was pulled out or plugged in again meanwhile'
+            $result.ExitCode | Should -Be 0
+        }
     }
 
     It 'reports VM files that disagree with the settings, and VirtualBox storage settings that stop a start' {

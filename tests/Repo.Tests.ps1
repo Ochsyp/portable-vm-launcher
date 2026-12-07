@@ -232,6 +232,18 @@ Describe 'Launcher sources' {
         @($lines | Where-Object { $_ -like 'Exec=*' }).Count | Should -Be 1
     }
 
+    It 'are described for Linux as they run: the deploy copies Start VM.desktop, and the password window and the read-only check are named' {
+        $readme = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'README.md')).Replace("`r`n", "`n")
+        $linux = [regex]::Match($readme, '(?s)\n### On Linux\n(.*?)\n## ').Groups[1].Value
+        $linux | Should -Not -BeNullOrEmpty
+        $words = ($linux -replace '\s+', ' ')
+        foreach ($text in @('PowerShell 7.4 or newer (`pwsh`)', 'Without `pwsh` a double-click on the launcher file shows nothing', 'The deploy puts it there and marks it hidden',
+                'The deploy itself runs on Windows only', '"Authenticate" window with Cancel and Authenticate', 'pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>')) {
+            $words.Contains($text) | Should -BeTrue -Because $text
+        }
+        $readme | Should -Not -Match 'does not copy it yet'
+    }
+
     It 'leave the script on Linux before its administrator-rights block, and run the launcher there the same way' {
         $statements = @((Get-SourceAst -Path $script:launcher).EndBlock.Statements)
         $texts = @($statements | ForEach-Object { $_.Extent.Text })
@@ -363,6 +375,17 @@ Describe 'Static guards' {
         @(Get-SourceFileWrite -Ast $ast | Sort-Object -Unique) |
             Should -BeExactly @('FileStream in Assert-DeployWriteAccess', 'FileSystemAclExtensions in Assert-DeployWriteAccess', 'Open in Assert-DeployWriteAccess')
         @(Get-SourceCommand -Ast $ast | Where-Object { $_.Name -eq 'Write-PvmFile' }).Count | Should -BeGreaterThan 0
+        # The one attribute it sets is Hidden, on Start VM.desktop at the stick's root, in one
+        # function; no other attribute of any file changes.
+        $attributes = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and $args[0].Member.Extent.Text -match '(?i)\A(set_)?Attributes?\z|\ASetAttributes\z' }, $true))
+        @($attributes | ForEach-Object { ($_.Extent.Text -replace '\(.*', '') + ' in ' + (Get-SourceFunctionName -Ast $_) }) | Should -BeExactly @('[IO.File]::SetAttributes in Write-DeployDesktopFile')
+        $attributes[0].Arguments[0].Extent.Text | Should -BeExactly '$path'
+        $attributes[0].Arguments[1].Extent.Text | Should -BeExactly '([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden)'
+        $setter = $ast.Find({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Write-DeployDesktopFile' }, $true)
+        @($setter.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -eq '$path' }, $true) | ForEach-Object { $_.Right.Extent.Text }) |
+            Should -BeExactly @('Join-Path $Target $DesktopName')
+        @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $args[0].Left.Extent.Text -match '(?i)\.Attributes\z' }, $true)) | Should -BeNullOrEmpty
+        Get-SourceCommand -Ast $ast | Where-Object { $_.Name -in 'Set-ItemProperty', 'attrib', 'attrib.exe' } | Should -BeNullOrEmpty
     }
 
     It 'let the stick-check tool change the stick only through the deploy tool and the safe write of the settings' {

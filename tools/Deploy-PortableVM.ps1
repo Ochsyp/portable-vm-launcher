@@ -18,6 +18,12 @@
 # wrote and nothing changed since is ever deleted (Get-DeployOwnCopy); any other Launcher.previous
 # stops the deploy before its first change.
 #
+# Last, it keeps "Start VM.desktop", the launcher file for Linux, at -Target equal to the clone's
+# and marked hidden, so that Windows' Explorer does not show it. It writes the file only when it
+# is missing or differs, since a Linux file manager asks to trust it again after each change, and
+# it never moves it into Launcher.previous: the file starts whichever launcher is in Launcher. A
+# deploy of the commit that Launcher holds already does only this step when the file needs it.
+#
 # A stick that still keeps its settings in Launcher\settings.psd1, as the launcher before
 # LauncherData did (schema 1), needs one run with -MigrateSettings. It checks everything first and
 # prints its plan. Then it writes LauncherData\settings.psd1 as schema 2 with every value and
@@ -31,7 +37,10 @@
 # It refuses, changing nothing, while a VM runs on this PC, when the settings fail the checks, when
 # Launcher.new, "Start VM.cmd.new" or LauncherData.new is left from an earlier deploy, when
 # Launcher.previous, or the Launcher that would replace it, is not its own unchanged copy, when
-# Launcher holds file for file the commit it would write, or when a .cmd at -Target is in the way.
+# Launcher holds file for file the commit it would write and "Start VM.desktop" is the clone's,
+# when a .cmd at -Target is in the way, or when a "Start VM.desktop" there does not start the
+# launcher, is a folder, a link or read-only, or has copies beside it from a write that did not
+# finish.
 # A migration also refuses while Launcher.previous exists, an old settings file without a byte
 # order mark whose values read differently as UTF-8 and as ANSI, and, when it resumes, two settings
 # files that differ. A deploy cut off in the swap leaves Launcher.previous.remove: the next one
@@ -55,6 +64,9 @@ $ErrorActionPreference = 'Stop'
 
 $CodeFiles = @('Start-PortableVM.ps1', 'PortableVM.psm1')
 $CmdName = 'Start VM.cmd'
+$DesktopName = 'Start VM.desktop'
+# A launcher file for Linux whose Exec line runs Launcher/Start-PortableVM.ps1 starts the launcher.
+$LauncherDesktopPattern = '(?m)^Exec=[^\r\n]*/Launcher/Start-PortableVM\.ps1'
 # vmware-vmx% also covers the debug and stats builds of VMware's VM process.
 $VmProcessFilter = "Name LIKE 'vmware-vmx%' OR Name='VirtualBoxVM.exe' OR Name='VBoxHeadless.exe'"
 # A .cmd that starts the launcher runs a .ps1 below %~dp0Launcher\, with or without a backslash
@@ -123,6 +135,84 @@ function Find-DeployLauncherCmd {
     param([Parameter(Mandatory)][string]$Folder)
     Get-ChildItem -LiteralPath $Folder -Filter '*.cmd' -File | Where-Object {
         $_.Extension -eq '.cmd' -and [IO.File]::ReadAllText($_.FullName) -match $LauncherCmdPattern
+    }
+}
+
+# Return the step that keeps "Start VM.desktop" in the folder $Target equal to the clone's file
+# $Source and hidden: Step 'Write' when there is none, 'Replace' when it differs, 'Hide' when
+# only its Hidden mark is missing, or 'None'; and Current, the bytes it holds, which a replacing
+# write must still find. Throws, before the deploy changes anything, at one that does not start
+# the launcher, that is a folder, a link or read-only, or that a write cut off left copies beside.
+function Get-DeployDesktopStep {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][string]$Source
+    )
+    $path = Join-Path $Target $DesktopName
+    foreach ($copy in @((Get-PvmWriteCopyPath -Path $path).PSObject.Properties.Value)) {
+        if (Test-DeployEntry -Path $copy) {
+            throw "'$(Split-Path $copy -Leaf)' is left from a write of '$DesktopName' that did not finish, and nothing was changed. Remove it, then run the same command again: the deploy writes '$DesktopName' from the clone."
+        }
+    }
+    if (-not (Test-DeployEntry -Path $path)) { return [pscustomobject]@{ Step = 'Write'; Current = $null } }
+    $attributes = (New-Object IO.FileInfo $path).Attributes
+    if ([int]($attributes -band [IO.FileAttributes]'Directory, ReparsePoint, ReadOnly') -ne 0) {
+        throw "'$DesktopName' at the target is a folder, a link or read-only, so nothing was changed. Move it away first."
+    }
+    try { $current = [IO.File]::ReadAllBytes($path) }
+    catch { throw "'$DesktopName' at the target cannot be read, so nothing was changed. $(Format-DeployCause -ErrorRecord $_)" }
+    if ([Text.Encoding]::UTF8.GetString($current) -cnotmatch $LauncherDesktopPattern) {
+        throw "'$DesktopName' at the target does not start the launcher. Move it away first."
+    }
+    $step = if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { 'Replace' }
+    elseif (-not $attributes.HasFlag([IO.FileAttributes]::Hidden)) { 'Hide' }
+    else { 'None' }
+    [pscustomobject]@{ Step = $step; Current = $current }
+}
+
+# Take the step $Desktop (Get-DeployDesktopStep) for "Start VM.desktop" in the folder $Target:
+# write the clone's file $Source through the safe write, check it against the clone, and mark it
+# hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
+# file stays beside it, hidden as it was, since it could not be removed, as when a program held it
+# longer than the safe write waits.
+function Write-DeployDesktopFile {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][pscustomobject]$Desktop
+    )
+    if ($Desktop.Step -eq 'None') { return $false }
+    $path = Join-Path $Target $DesktopName
+    $bytes = [IO.File]::ReadAllBytes($Source)
+    $left = ''
+    if ($Desktop.Step -eq 'Write') { $null = Write-PvmFile -Path $path -Bytes $bytes }
+    elseif ($Desktop.Step -eq 'Replace') { $left = Write-PvmFile -Path $path -Bytes $bytes -Expected $Desktop.Current }
+    if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { throw "The copy of $DesktopName does not match the clone." }
+    [IO.File]::SetAttributes($path, ([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden))
+    # A copy whose removal was noted but that a program still held may be gone by now.
+    [bool]$left -and (Test-DeployEntry -Path $left)
+}
+
+# Take the step $Desktop for "Start VM.desktop" (Write-DeployDesktopFile) once the launcher $Version
+# is in place, set DesktopOldStays of the deploy's $Result, and throw a message that says so and
+# what is left when it fails.
+function Invoke-DeployDesktopStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][pscustomobject]$Desktop,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][pscustomobject]$Result
+    )
+    try { $Result.DesktopOldStays = Write-DeployDesktopFile -Target $Target -Source $Source -Desktop $Desktop }
+    catch {
+        throw ("The launcher $Version is in place, but '$DesktopName', which starts it on Linux, could not be written or marked hidden. " +
+            "Run the same command again, or copy the clone's '$DesktopName' to the stick's root by hand. $(Format-DeployCause -ErrorRecord $_)")
     }
 }
 
@@ -796,9 +886,10 @@ function Invoke-PvmDeploy {
     $leftovers = "Launcher.new and '$CmdName.new'"
     $sources = @($CodeFiles | ForEach-Object { Join-Path (Join-Path $RepositoryPath 'src') $_ })
     $cmdSource = Join-Path $RepositoryPath $CmdName
+    $desktopSource = Join-Path $RepositoryPath $DesktopName
 
     # The clone, the parameters and the PC.
-    foreach ($source in $sources + $cmdSource) {
+    foreach ($source in $sources + $cmdSource + $desktopSource) {
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "The clone has no $(Split-Path $source -Leaf)." }
     }
     if (($VmDisplayName -or $GuestName) -and -not $MigrateSettings) {
@@ -917,6 +1008,8 @@ function Invoke-PvmDeploy {
             throw 'Launcher holds a file with the name of an old launcher .cmd, which would block moving the .cmd into Launcher.previous. Move that file out of Launcher first.'
         }
     }
+    # The launcher file for Linux is checked now too, so that it cannot stop the last step.
+    $desktop = Get-DeployDesktopStep -Target $Target -Source $desktopSource
 
     # A resumed migration uses what its first run staged, when it is what this run would stage.
     $version = Get-DeployVersion -RepositoryPath $RepositoryPath
@@ -935,16 +1028,21 @@ function Invoke-PvmDeploy {
             try { $cmdSame = (Test-Path -LiteralPath $cmdTarget -PathType Leaf) -and (Get-DeployHash -Path $cmdTarget) -eq (Get-DeployHash -Path $cmdSource) }
             catch { Write-Verbose "The root .cmd cannot be compared with the clone: $($_.Exception.Message)" }
             if (-not $finishRemoval) {
-                $keeps = if ($hasPrevious) { " and Launcher.previous keeps version $($previousCopy.Version)" } else { '' }
-                $next = if ($cmdSame) { ' There is nothing to write again: a Launcher that differs from the clone in any file is replaced as usual.' }
-                else { " Only '$CmdName' at the stick's root differs from the clone's: copy the clone's '$CmdName' there by hand." }
-                throw "Launcher already holds $version, file for file the commit this deploy would write, so nothing was changed$keeps.$next"
+                # Only the launcher file for Linux is behind: it is the one thing to do.
+                if ($cmdSame -and $desktop.Step -ne 'None') { $mode = 'Desktop' }
+                else {
+                    $keeps = if ($hasPrevious) { " and Launcher.previous keeps version $($previousCopy.Version)" } else { '' }
+                    $next = if ($cmdSame) { ' There is nothing to write again: a Launcher that differs from the clone in any file is replaced as usual.' }
+                    else { " Only '$CmdName' at the stick's root differs from the clone's: copy the clone's '$CmdName' there by hand." }
+                    throw "Launcher already holds $version, file for file the commit this deploy would write, so nothing was changed$keeps.$next"
+                }
+            } else {
+                if (-not $cmdSame) {
+                    throw "Launcher already holds $version, but '$CmdName' at the stick's root differs from the clone's, so Launcher.previous.remove stays and nothing was changed. Copy the clone's '$CmdName' to the stick's root, then deploy again."
+                }
+                $mode = 'Finish'
+                $removing = @($removalCopy.Version)
             }
-            if (-not $cmdSame) {
-                throw "Launcher already holds $version, but '$CmdName' at the stick's root differs from the clone's, so Launcher.previous.remove stays and nothing was changed. Copy the clone's '$CmdName' to the stick's root, then deploy again."
-            }
-            $mode = 'Finish'
-            $removing = @($removalCopy.Version)
         }
     }
     $reuseCode = $false
@@ -963,10 +1061,12 @@ function Invoke-PvmDeploy {
     $previousVersion = if ($mode -eq 'Finish') { $previousCopy.Version } elseif ($hasLauncher) { Get-DeployFolderVersion -Folder $launcher } else { '' }
     $result = [pscustomobject]@{
         Version = $version; Mode = $mode; MovedCmdCount = $oldCmds.Count; Plan = $plan; Applied = $false
-        PreviousVersion = $previousVersion; Removing = $removing; Removed = @(); RemovalProblem = ''
+        PreviousVersion = $previousVersion; Removing = $removing; Removed = @(); RemovalProblem = ''; Desktop = $desktop.Step; DesktopOldStays = $false
     }
     # The target is not named, since the stick's folder names can be private.
-    $action = if ($mode -eq 'Finish') { 'Finish the removal of Launcher.previous.remove' } else { "Deploy the launcher $version" }
+    $action = if ($mode -eq 'Finish') { 'Finish the removal of Launcher.previous.remove' }
+    elseif ($mode -eq 'Desktop') { "Bring $DesktopName in line with the clone" }
+    else { "Deploy the launcher $version" }
     if (-not $PSCmdlet.ShouldProcess('the -Target folder', $action)) { return $result }
     # That was the one question -Confirm asks: the steps below run as one unit, without asking again.
     $ConfirmPreference = 'None'
@@ -974,6 +1074,12 @@ function Invoke-PvmDeploy {
     if ($mode -eq 'Finish') {
         try { $result.Removed = @(Complete-DeployRemoval -Target $Target -CmdSource $cmdSource) }
         catch { throw "Launcher already holds $version, but Launcher.previous.remove could not be removed, and nothing else was changed. Check what it holds, remove it or move it away. $(Format-DeployCause -ErrorRecord $_)" }
+        $result.Applied = $true
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
+        return $result
+    }
+    if ($mode -eq 'Desktop') {
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
         $result.Applied = $true
         return $result
     }
@@ -1029,6 +1135,7 @@ function Invoke-PvmDeploy {
             throw "The launcher could not be put in place. Rename Launcher.new to Launcher and '$CmdName.new' to '$CmdName' if they are still there. $(Format-DeployCause -ErrorRecord $_)"
         }
         $result.Applied = $true
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
         return $result
     }
 
@@ -1098,6 +1205,7 @@ function Invoke-PvmDeploy {
         try { $result.Removed = @($result.Removed) + @(Complete-DeployRemoval -Target $Target -CmdSource $cmdSource) }
         catch { $result.RemovalProblem = (Get-DeployCause -ErrorRecord $_).TrimEnd('.') }
     }
+    Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
     $result
 }
 
@@ -1112,6 +1220,8 @@ function Format-DeployReport {
     $moved = if ($done) { 'moved' } else { 'to move' }
     if ($Result.Mode -eq 'Finish') {
         "Launcher already holds $($Result.Version); $(if ($done) { 'finished' } else { 'would finish' }) the removal that an earlier deploy left."
+    } elseif ($Result.Mode -eq 'Desktop') {
+        "Launcher already holds $($Result.Version), file for file the clone's."
     } else {
         "$(if ($done) { 'deployed' } else { 'would deploy' }) $($Result.Version) ($($Result.Mode))."
     }
@@ -1127,7 +1237,7 @@ function Format-DeployReport {
         "VirtualBox copies $moved to LauncherData\backups\legacy: $($plan.VirtualBoxCopies)."
         "other copies left beside the VM files: $($plan.KeptCopies)."
     }
-    if ($Result.Mode -ne 'Install') {
+    if ($Result.Mode -ne 'Install' -and $Result.Mode -ne 'Desktop') {
         if ($Result.Mode -ne 'Finish') { "old launcher .cmd files $moved into Launcher.previous: $($Result.MovedCmdCount)." }
         "Launcher.previous $(if ($done) { 'holds' } else { 'would hold' }) version $($Result.PreviousVersion)."
     }
@@ -1136,6 +1246,14 @@ function Format-DeployReport {
     }
     if ($Result.RemovalProblem) {
         "the older launcher copy stays in Launcher.previous.remove: $($Result.RemovalProblem). Check what it holds, then move it away before the next deploy."
+    }
+    switch ($Result.Desktop) {
+        'Write' { "Start VM.desktop $(if ($done) { 'written' } else { 'would be written' }) at the stick's root, hidden on Windows." }
+        'Replace' { "Start VM.desktop $(if ($done) { 'replaced' } else { 'would be replaced' }) with the clone's, hidden on Windows." }
+        'Hide' { "Start VM.desktop $(if ($done) { 'marked' } else { 'would be marked' }) hidden on Windows; its content is the clone's." }
+    }
+    if ($Result.DesktopOldStays) {
+        "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy."
     }
 }
 

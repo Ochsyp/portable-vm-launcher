@@ -6,14 +6,20 @@
 # changes nothing anywhere: it reads with the launcher's own module and writes no file. Run it in
 # Windows PowerShell 5.1 from a clone:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
+# or on Linux in PowerShell 7 from a clone, without the administrator password:
+#   pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
 # -Target is the folder that holds Launcher and LauncherData; without it the tool takes the one
-# such folder at a drive's root or one level below, as tools\Compare-StickDryRun.ps1 does.
+# such folder at a drive's root or one level below, as tools\Compare-StickDryRun.ps1 does, and on
+# Linux at the root of a disk mounted below /media or /run/media, or one level below it.
 #
 # It reports whether the settings pass the launcher's checks, whether the stick is the configured
 # one, writes that did not finish and what a deploy left, the four files a start may write (the
 # VMware and VirtualBox disk files, the .vbox file and VirtualBox.xml) with their copies, whether
-# each disk file points at the stick and why the next start would rewrite it, saved states, and
-# the last run in the log by the kinds of its lines. Each line names a check and a kind, a yes or
+# each disk file points at the stick and why the next start would rewrite it, saved states,
+# VirtualBox's VM list for Linux, the record of the last start with VirtualBox, and the last run in
+# the log by the kinds of its lines. On Linux it also tells whether this user may use the stick's
+# disk already, so that the next start asks for no password, and which partitions in the VM's part
+# of the stick are open. Each line names a check and a kind, a yes or
 # no, or a count, never a value from the stick, so the output can go into a report as it is. The
 # last line is "RESULT: OK - ...", "RESULT: ATTENTION - <what needs it>" or "RESULT: FAILED -
 # <reason>", with exit code 0, 1 or 2.
@@ -134,7 +140,9 @@ function Invoke-StickState {
             Add-StateLine '  stick folder: given'
         }
         $Target = [IO.Path]::GetFullPath($Target)
-        if ($Target.Length -gt 3) { $Target = $Target.TrimEnd('\') }
+        if ($Target.Length -gt 3) { $Target = $Target.TrimEnd('\', '/') }
+        $linux = Test-PvmLinuxHost
+        $system = if ($linux) { 'Linux' } else { 'Windows' }
         $launcher = Join-Path $Target 'Launcher'
         $paths = Get-PvmDataPath -LauncherPath $launcher
 
@@ -148,25 +156,37 @@ function Invoke-StickState {
         $noDevice = ''
         $location = $null
         if ($settings) {
-            # The step "Linux host 5" adds this check on Linux.
-            $location = if (Test-PvmWindowsHost) { Get-PvmStickLocation -LauncherPath $launcher -Root $Target } else { $null }
-            if (-not $location) {
-                $noDevice = 'since the launcher finds the stick''s disk only by a drive letter on Windows'
-            } else {
-                try {
+            $unsaid = "since $system did not say which disk the stick is"
+            try {
+                $location = Get-PvmStickLocation -LauncherPath $launcher -Root $Target
+                if (-not $location) {
+                    $noDevice = if ($linux) { 'since the stick folder is not on a partition of a disk that Linux mounted' }
+                    else { 'since the launcher finds the stick''s disk only by a drive letter on Windows' }
+                } else {
                     $stick = Get-PvmStickDevice -Location $location -Names @{ VM = $null; Guest = $null }
                     if (Get-PvmStickProblem -Disk $stick.Disk -Partition $stick.Partition -Settings $settings) { $noDevice = 'since the stick is not the configured one' }
                     else {
                         $device = $stick.Device
                         $stickDisk = $stick.Disk
                     }
-                } catch {
-                    $noDevice = 'since Windows did not say which disk the stick is'
                 }
+            } catch {
+                $noDevice = $unsaid
             }
-            $identity = if ($device) { 'yes' } elseif ($noDevice -eq 'since the stick is not the configured one') { 'no' } elseif ($noDevice -like '*Windows did not say*') { 'unknown, since Windows did not say which disk it is' } else { "unknown, $noDevice" }
+            $identity = if ($device) { 'yes' } elseif ($noDevice -eq 'since the stick is not the configured one') { 'no' } elseif ($noDevice -eq $unsaid) { "unknown, since $system did not say which disk it is" } else { "unknown, $noDevice" }
             Add-StateLine "  the stick is the configured one: $identity"
             if ($identity -eq 'no') { $attention.Add('not the configured stick') }
+            # On Linux a start asks for the administrator password once per plug-in, for access to
+            # the stick's disk; the system's program test tells whether it was given, opening nothing.
+            if ($linux) {
+                $access = if (-not $device) { "unknown, $noDevice" } else {
+                    try {
+                        if (Invoke-PvmTestDeviceAccess -Path $device) { 'yes, so the next start asks for no password' }
+                        else { 'no, so the next start asks for the administrator password' }
+                    } catch { 'unknown, since this PC has no program test' }
+                }
+                Add-StateLine "  this user may read and write the stick's disk: $access"
+            }
         }
 
         # What a write or a deploy that did not finish left.
@@ -225,13 +245,47 @@ function Invoke-StickState {
             $group = if (-not $known) { 'unknown' } elseif ($files.BandwidthGroup) { 'set' } else { 'none' }
             Add-StateLine "  VirtualBox host I/O cache on for the stick disk: $cache"
             Add-StateLine "  VirtualBox bandwidth group on the stick disk: $group"
-            $mounts = if (-not $stickDisk) { "unknown, $noDevice" } else {
-                $mounted = Get-PvmMountedVmPartition -Disk $stickDisk -DataPartitionStart $settings['DataPartitionStart']
-                if ($mounted.Problem) { 'unknown, since Windows did not list the stick''s partitions' } else { "$(@($mounted.Mounts).Count)" }
+            if ($linux) {
+                # What a start on Linux stops at: a partition there that is mounted, used as swap,
+                # or opened by LVM, RAID or encryption.
+                $open = if (-not $stickDisk) { "unknown, $noDevice" } else {
+                    try {
+                        $use = Get-PvmLinuxVmPartitionUse -Disk $stickDisk -DataPartitionStart $settings['DataPartitionStart'] -Names @{ VM = $null; Guest = $null }
+                        if ($use.Problem) { "unknown, since $($use.Problem)" } elseif (@($use.Uses).Count) { @($use.Uses) -join ', ' } else { 'none' }
+                    } catch { 'unknown, since Linux did not list the stick''s partitions' }
+                }
+                Add-StateLine "  partitions open in the VM's part of the stick: $open"
+                if ($open -ne 'none' -and $open -notlike 'unknown*') { $attention.Add('a stick partition open in the VM''s part') }
+            } else {
+                $mounts = if (-not $stickDisk) { "unknown, $noDevice" } else {
+                    $mounted = Get-PvmMountedVmPartition -Disk $stickDisk -DataPartitionStart $settings['DataPartitionStart']
+                    if ($mounted.Problem) { 'unknown, since Windows did not list the stick''s partitions' } else { "$(@($mounted.Mounts).Count)" }
+                }
+                Add-StateLine "  partitions mounted in the VM's part of the stick: $mounts"
+                if ($mounts -match '\A\d+\z' -and $mounts -ne '0') { $attention.Add('a stick partition mounted in the VM''s part') }
             }
-            Add-StateLine "  partitions mounted in the VM's part of the stick: $mounts"
             if ($cache -eq 'no' -or $group -eq 'set') { $attention.Add('VirtualBox storage settings') }
-            if ($mounts -match '\A\d+\z' -and $mounts -ne '0') { $attention.Add('a stick partition mounted in the VM''s part') }
+
+            # VirtualBox's VM list for Linux, which a start on Linux reads and adds the VM to, and
+            # the launcher's record of the system that started the VM last with VirtualBox. Neither
+            # needs attention: a start makes or completes both.
+            $listPath = Join-Path (Get-PvmVirtualBoxHome -Context $context -System 'Linux') 'VirtualBox.xml'
+            $list = if (-not [IO.File]::Exists($listPath)) { 'missing; the first start on Linux makes it' } else {
+                try {
+                    $listBytes = [IO.File]::ReadAllBytes($listPath)
+                    if (-not $files.VirtualBoxVmUuid) { 'found; whether it names the VM is unknown, since the .vbox cannot be read' }
+                    elseif (@(Get-PvmListEntry -Bytes $listBytes -Uuid $files.VirtualBoxVmUuid).Count) { 'found, and it names the VM' }
+                    else { 'found, but it does not name the VM; the next start on Linux adds it' }
+                } catch { 'unknown, since it cannot be read now' }
+            }
+            Add-StateLine "  VirtualBox's VM list for Linux: $list"
+            $record = Read-PvmVirtualBoxRecord -Path (Get-PvmVirtualBoxRecordPath -Context $context)
+            $recorded = switch ($record.State) {
+                'Read' { "$(Get-PvmSystemName -Word $record.System), $(if ($record.Version) { 'with' } else { 'without' }) VirtualBox's main version" }
+                'Missing' { 'none' }
+                default { 'unknown, since it cannot be read or a write of it did not finish' }
+            }
+            Add-StateLine "  record of the last start with VirtualBox names: $recorded"
         }
 
         # The files a start may write, their copies, and where each disk file points.
@@ -253,7 +307,8 @@ function Invoke-StickState {
                 $found = [IO.File]::Exists($file.Path)
                 Add-StateLine "  ${label}: $(if ($found) { 'found' } else { 'missing' })"
                 if ($file.Suffix -eq '.orig') {
-                    $points = if (-not $found) { 'unknown, since the file is missing' } else {
+                    $points = if ($linux -and $file.Program -eq 'VMware') { 'not checked on Linux, where the launcher starts only VirtualBox' }
+                    elseif (-not $found) { 'unknown, since the file is missing' } else {
                         try {
                             # A program, such as a hypervisor, can hold the file; the rest of the report still shows.
                             try { $bytes = [IO.File]::ReadAllBytes($file.Path) }

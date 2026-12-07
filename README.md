@@ -243,20 +243,37 @@ of the process that wrote it:
 
 ### On Linux
 
-A Debian-based Linux with VirtualBox 7, PowerShell 7 (`pwsh`), polkit (`pkexec` and the
-desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the messages.
+A Debian-based Linux with VirtualBox 7, PowerShell 7.4 or newer (`pwsh`), polkit (`pkexec` and
+the desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the
+messages. Without `pwsh` a double-click on the launcher file shows nothing, since no message can
+be shown without it.
+
 Start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data part. The deploy
-tool does not copy it yet: until it does, copy it from the clone by hand.
+puts it there and marks it hidden, so Windows' Explorer does not show it; the Linux file manager
+still does. The deploy itself runs on Windows only.
 
 - Open only the Data part in the file manager. A click on another partition of the stick in its
-  side pane opens that partition, and a start then stops until it is closed with the eject sign
-  beside it.
+  side pane opens that partition, and a start then stops until it is closed: right-click it in the
+  side pane and choose Unmount. The eject sign beside it would close the whole stick, the Data part
+  included.
 - Until the file manager trusts the launcher file, it shows it by its file name,
   `Start VM.desktop`, not as "Start VM", and asks before it runs it; Thunar 4.20 offers
-  "Mark As Secure And Launch" there.
+  "Mark As Secure And Launch" there. A deploy that leaves the file as it is keeps that trust; a
+  deploy that changes the file brings the question back once.
 - Start it as your own user, never with sudo: VirtualBox would keep the VM's files as root's.
-- The first start after each plug-in asks for the administrator password once. It gives your user
-  access to the stick's whole disk until the stick is unplugged; nothing is installed on the PC.
+- The first start after each plug-in asks for the administrator password once, in the system's
+  "Authenticate" window with Cancel and Authenticate. It gives your user access to the stick's
+  whole disk until the stick is unplugged; nothing is installed on the PC.
+- The read-only check runs on Linux too, from a clone of this repository and without the
+  password, with the folder where the Data part is mounted:
+
+  ```text
+  pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
+  ```
+
+  Without `-Target` it looks below `/media` and `/run/media`. On Linux it also says whether your
+  user may use the stick's disk already, so that the next start asks for no password, and which
+  partitions in the VM's part of the stick are open.
 
 ## Settings
 
@@ -315,6 +332,14 @@ changes anything. Then the old `Launcher` becomes `Launcher.previous`, an older 
 at the stick's root moves in there too, and `Start VM.cmd` takes its place. `LauncherData` and
 the VM folders stay as they are. `-WhatIf` runs the checks only and says what it would remove.
 
+Last, the deploy writes `Start VM.desktop`, the launcher file for Linux, at the stick's root when
+it is missing or differs from the clone's, and marks it hidden. An equal file it leaves as it is.
+The file never moves into `Launcher.previous`: it starts whichever launcher `Launcher` holds. A
+`Start VM.desktop` that does not start the launcher, that is a folder, a link or read-only, or a
+copy that a write of it left, stops the deploy before its first change. A deploy of the commit
+that `Launcher` already holds only brings `Start VM.desktop` in line with the clone, if it
+differs. If that last write fails, the new launcher is in place and the message says so.
+
 A deploy keeps one earlier launcher, so no folder has to be moved by hand between deploys. A
 deploy deletes one thing: the earlier launcher copy that the new `Launcher.previous` replaces, and
 only when every file in it is what a deploy wrote. It never touches `LauncherData`, the VM files
@@ -324,7 +349,8 @@ after a migration, stops the deploy before its first change, and the message say
 away. A changed `Launcher` stops it too while a `Launcher.previous` exists, because that
 `Launcher` would become the only way back. If a deploy is cut off, the next one finishes the
 removal or names the renames to do. A deploy of the commit that `Launcher` already holds, file
-for file, stops before any change, so the earlier version stays in `Launcher.previous`.
+for file, stops before any change, so the earlier version stays in `Launcher.previous`, unless
+`Start VM.desktop` needs to be brought in line.
 
 A stick whose settings are still in `Launcher\settings.psd1`, from a launcher before phase 3,
 needs one deploy with `-MigrateSettings`; try it with `-WhatIf` first, which prints the plan:
@@ -491,8 +517,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickStat
 
 It reports whether the settings pass, whether the stick is the configured one, writes that did
 not finish, the VM files and their copies, whether each disk file points at the stick, saved
-states and the last run in the log, by kinds and counts only. It ends with `RESULT: OK`,
-`RESULT: ATTENTION - <what>` or `RESULT: FAILED - <reason>`.
+states, VirtualBox's VM list for Linux, which system started the VM last with VirtualBox, and the
+last run in the log, by kinds and counts only. On Linux, see [On Linux](#on-linux). It ends with
+`RESULT: OK`, `RESULT: ATTENTION - <what>` or `RESULT: FAILED - <reason>`.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) describes the workflow and the git hooks,
 [SECURITY.md](SECURITY.md) the trust model, and [docs/stick-tests.md](docs/stick-tests.md) how
