@@ -3706,8 +3706,8 @@ function Format-PvmOpenPartitionMessage {
     )
     $several = $Open -gt 1
     $close = if (@($Uses).Count -eq 1 -and $Uses[0] -eq 'mounted') {
-        if ($several) { 'Close them: in the file manager, click the eject sign beside each one in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
-        else { 'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
+        if ($several) { 'Close them: in the file manager''s side pane, right-click each one and choose Unmount; the eject sign would close the whole stick. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
+        else { 'Close it: in the file manager''s side pane, right-click it and choose Unmount; the eject sign would close the whole stick. Of the stick, open only its Data part, where Start VM is. Then start {vm} again.' }
     } elseif ($several) { 'Close them, then start {vm} again.' } else { 'Close it, then start {vm} again.' }
     $first = if ($several) { 'Partitions in the part of the stick that {vm} uses are open on this PC ({Uses}), and {guest} would write into them meanwhile. ' }
     else { 'A partition in the part of the stick that {vm} uses is open on this PC ({Uses}), and {guest} would write into it meanwhile. ' }

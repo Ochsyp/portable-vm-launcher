@@ -253,8 +253,9 @@ puts it there and marks it hidden, so Windows' Explorer does not show it; the Li
 still does. The deploy itself runs on Windows only.
 
 - Open only the Data part in the file manager. A click on another partition of the stick in its
-  side pane opens that partition, and a start then stops until it is closed with the eject sign
-  beside it.
+  side pane opens that partition, and a start then stops until it is closed: right-click it in the
+  side pane and choose Unmount. The eject sign beside it would close the whole stick, the Data part
+  included.
 - Until the file manager trusts the launcher file, it shows it by its file name,
   `Start VM.desktop`, not as "Start VM", and asks before it runs it; Thunar 4.20 offers
   "Mark As Secure And Launch" there. A deploy that leaves the file as it is keeps that trust; a

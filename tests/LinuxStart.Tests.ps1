@@ -250,7 +250,7 @@ Describe 'The stop at a partition of the VM that is open on Linux' {
     It 'says how to close it, and that Data is the one to open, when it is mounted' {
         $text = InModuleScope PortableVM { Format-PvmOpenPartitionMessage -Names @{ VM = 'the VM'; Guest = 'the guest' } -Uses @('mounted') }
         $text | Should -BeExactly ('A partition in the part of the stick that the VM uses is open on this PC (mounted), and the guest would write into it meanwhile. ' +
-            'Close it: in the file manager, click the eject sign beside it in the side pane. Of the stick, open only its Data part, where Start VM is. Then start the VM again. Nothing was started.')
+            'Close it: in the file manager''s side pane, right-click it and choose Unmount; the eject sign would close the whole stick. Of the stick, open only its Data part, where Start VM is. Then start the VM again. Nothing was started.')
     }
 
     It 'says only to close it for another use: <Uses>' -ForEach @(@{ Uses = @('used as swap') }, @{ Uses = @('mounted', 'opened by LVM, RAID or encryption') }) {
@@ -261,7 +261,7 @@ Describe 'The stop at a partition of the VM that is open on Linux' {
 
     It 'speaks of each one when several are open: <Uses>' -ForEach @(@{ Uses = @('mounted') }, @{ Uses = @('mounted', 'used as swap') }) {
         $text = InModuleScope PortableVM -Parameters @{ Uses = $Uses } { param($Uses) Format-PvmOpenPartitionMessage -Names @{ VM = 'the VM'; Guest = 'the guest' } -Uses $Uses -Open 2 }
-        $close = if ($Uses.Count -eq 1) { 'Close them: in the file manager, click the eject sign beside each one in the side pane. Of the stick, open only its Data part, where Start VM is. Then start the VM again.' }
+        $close = if ($Uses.Count -eq 1) { 'Close them: in the file manager''s side pane, right-click each one and choose Unmount; the eject sign would close the whole stick. Of the stick, open only its Data part, where Start VM is. Then start the VM again.' }
         else { 'Close them, then start the VM again.' }
         $text | Should -BeExactly "Partitions in the part of the stick that the VM uses are open on this PC ($($Uses -join ', ')), and the guest would write into them meanwhile. $close Nothing was started."
     }

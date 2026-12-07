@@ -517,8 +517,10 @@ Compared with the launcher on a stick before the redesign:
   next one finishes the removal or names the renames to do. A deploy of the commit that
   `Launcher` already holds stops before any change, so the earlier version stays.
 - On Linux, the stop for open partitions in the VM's part of the stick speaks of each one when
-  more than one is open. The stick check and the read-only check read the launcher's Linux log
-  lines by their kinds: the password step, the access, the record and the VM list for Linux.
+  more than one is open. For partitions that are only mounted, it says to right-click each one in
+  the file manager's side pane and choose Unmount, since the eject sign there closes the whole
+  stick, the Data part included. The stick check and the read-only check read the launcher's Linux
+  log lines by their kinds: the password step, the access, the record and the VM list for Linux.
 - VMware Workstation is found through the native registry key first, then the 32-bit one. Only
   VirtualBox's background service of your own Windows session makes a start wait, and its stop
   message says to close every VirtualBox window and wait until the service has ended. With
