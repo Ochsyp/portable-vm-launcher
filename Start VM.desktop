@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Start VM
+Comment=Start the VM from this USB stick
+Exec=sh -c 'exec pwsh -NoProfile -File "${1%%/*}/Launcher/Start-PortableVM.ps1"' sh %k
+Terminal=false

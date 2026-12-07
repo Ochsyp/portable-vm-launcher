@@ -241,6 +241,23 @@ of the process that wrote it:
 - VMware Workstation or VirtualBox 7 on each PC where the stick is used.
 - Administrator rights on that PC.
 
+### On Linux
+
+A Debian-based Linux with VirtualBox 7, PowerShell 7 (`pwsh`), polkit (`pkexec` and the
+desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the messages.
+Start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data part. The deploy
+tool does not copy it yet: until it does, copy it from the clone by hand.
+
+- Open only the Data part in the file manager. A click on another partition of the stick in its
+  side pane opens that partition, and a start then stops until it is closed with the eject sign
+  beside it.
+- Until the file manager trusts the launcher file, it shows it by its file name,
+  `Start VM.desktop`, not as "Start VM", and asks before it runs it; Thunar 4.20 offers
+  "Mark As Secure And Launch" there.
+- Start it as your own user, never with sudo: VirtualBox would keep the VM's files as root's.
+- The first start after each plug-in asks for the administrator password once. It gives your user
+  access to the stick's whole disk until the stick is unplugged; nothing is installed on the PC.
+
 ## Settings
 
 `tools\New-StickSettings.ps1` writes `LauncherData\settings.psd1` for a stick, run from a clone
