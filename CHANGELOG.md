@@ -522,6 +522,9 @@ Compared with the launcher on a stick before the redesign:
   the file manager's side pane and choose Unmount, since the eject sign there closes the whole
   stick, the Data part included. The stick check and the read-only check read the launcher's Linux
   log lines by their kinds: the password step, the access, the record and the VM list for Linux.
+- On Linux, a start after wrong passwords, which the system refuses, stops with its own text: the
+  administrator password was not accepted. Closing the password window keeps the stop that says it
+  was not given.
 - VMware Workstation is found through the native registry key first, then the 32-bit one. Only
   VirtualBox's background service of your own Windows session makes a start wait, and its stop
   message says to close every VirtualBox window and wait until the service has ended. With

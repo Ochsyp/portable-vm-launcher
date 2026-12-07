@@ -725,16 +725,21 @@ Describe 'A VirtualBox start on Linux' {
         $script:order | Should -BeExactly @('write', 'start', 'watch')
     }
 
-    It 'asks for the password after every check and before the record and any write, and stops before them when it is not given: exit <Exit>' -ForEach @(@{ Exit = 0 }, @{ Exit = 126 }) {
+    It 'asks for the password after every check and before the record and any write, and stops before them when it is not given or not accepted: exit <Exit>' -ForEach @(
+        @{ Exit = 0; Output = ''; Expect = '' }
+        @{ Exit = 126; Output = ''; Expect = 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.' }
+        @{ Exit = 127; Output = 'Error executing command as another user: Not authorized'; Expect = 'The administrator password was not accepted, so the VM cannot use the stick. Nothing was started.' }
+    ) {
         $script:access = $false
         $script:pkexecExit = $Exit
+        $script:pkexecOutput = $Output
         Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $script:access }
         Mock -ModuleName PortableVM Invoke-PvmFindProgram { "/usr/bin/$Name" }
         Mock -ModuleName PortableVM Get-PvmEffectiveUserId { '1000' }
         Mock -ModuleName PortableVM Invoke-PvmNative {
             $script:order += 'password'
             $script:access = $script:pkexecExit -eq 0
-            [pscustomobject]@{ ExitCode = $script:pkexecExit; Output = '' }
+            [pscustomobject]@{ ExitCode = $script:pkexecExit; Output = $script:pkexecOutput }
         } -ParameterFilter { $FilePath -ceq '/usr/bin/pkexec' }
         $record = [IO.Path]::Combine($script:folder, 'LauncherData', 'state', 'virtualbox.txt')
         Mock -ModuleName PortableVM Write-PvmVirtualBoxRecord { $script:order += 'record' }
@@ -742,7 +747,7 @@ Describe 'A VirtualBox start on Linux' {
             & $script:run | Should -BeExactly 'Started'
             $script:order | Should -BeExactly @('password', 'record', 'write', 'start', 'watch')
         } else {
-            Get-TestStop $script:run | Should -BeExactly 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.'
+            Get-TestStop $script:run | Should -BeExactly $Expect
             $script:order | Should -BeExactly @('password')
             $record | Should -Not -Exist
         }
