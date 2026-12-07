@@ -304,7 +304,8 @@ All notable changes to this project are listed here. The format follows
   file manager keeps trusting it. The file never moves into `Launcher.previous`. A file there that
   does not start the launcher, a folder, a link, a read-only file or a copy that a write left stops
   the deploy before its first change. A deploy of the commit that `Launcher` holds only brings the
-  file in line, and a failure of this last write says that the new launcher is in place.
+  file in line, and a failure of this last write says that the new launcher is in place. When a
+  program holds the replaced file's old version, the report says that it stays beside it.
 - The read-only check runs on Linux, in PowerShell 7 from a clone and without the password. It
   finds the stick folder below `/media` and `/run/media` or takes `-Target`, and reads the stick
   through the launcher's own Linux steps. On Linux it also says whether the user may use the

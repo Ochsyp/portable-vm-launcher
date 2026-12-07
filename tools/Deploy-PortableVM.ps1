@@ -174,34 +174,42 @@ function Get-DeployDesktopStep {
 
 # Take the step $Desktop (Get-DeployDesktopStep) for "Start VM.desktop" in the folder $Target:
 # write the clone's file $Source through the safe write, check it against the clone, and mark it
-# hidden, which is the one attribute the tool sets.
+# hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
+# file stays beside it, hidden as it was, since it could not be removed, as when a program held it
+# longer than the safe write waits.
 function Write-DeployDesktopFile {
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][pscustomobject]$Desktop
     )
-    if ($Desktop.Step -eq 'None') { return }
+    if ($Desktop.Step -eq 'None') { return $false }
     $path = Join-Path $Target $DesktopName
     $bytes = [IO.File]::ReadAllBytes($Source)
+    $left = ''
     if ($Desktop.Step -eq 'Write') { $null = Write-PvmFile -Path $path -Bytes $bytes }
-    elseif ($Desktop.Step -eq 'Replace') { $null = Write-PvmFile -Path $path -Bytes $bytes -Expected $Desktop.Current }
+    elseif ($Desktop.Step -eq 'Replace') { $left = Write-PvmFile -Path $path -Bytes $bytes -Expected $Desktop.Current }
     if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { throw "The copy of $DesktopName does not match the clone." }
     [IO.File]::SetAttributes($path, ([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden))
+    # A copy whose removal was noted but that a program still held may be gone by now.
+    [bool]$left -and (Test-DeployEntry -Path $left)
 }
 
 # Take the step $Desktop for "Start VM.desktop" (Write-DeployDesktopFile) once the launcher $Version
-# is in place, and throw a message that says so and what is left when it fails.
+# is in place, set DesktopOldStays of the deploy's $Result, and throw a message that says so and
+# what is left when it fails.
 function Invoke-DeployDesktopStep {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Target,
         [Parameter(Mandatory)][string]$Source,
         [Parameter(Mandatory)][pscustomobject]$Desktop,
-        [Parameter(Mandatory)][string]$Version
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][pscustomobject]$Result
     )
-    try { Write-DeployDesktopFile -Target $Target -Source $Source -Desktop $Desktop }
+    try { $Result.DesktopOldStays = Write-DeployDesktopFile -Target $Target -Source $Source -Desktop $Desktop }
     catch {
         throw ("The launcher $Version is in place, but '$DesktopName', which starts it on Linux, could not be written or marked hidden. " +
             "Run the same command again, or copy the clone's '$DesktopName' to the stick's root by hand. $(Format-DeployCause -ErrorRecord $_)")
@@ -1053,7 +1061,7 @@ function Invoke-PvmDeploy {
     $previousVersion = if ($mode -eq 'Finish') { $previousCopy.Version } elseif ($hasLauncher) { Get-DeployFolderVersion -Folder $launcher } else { '' }
     $result = [pscustomobject]@{
         Version = $version; Mode = $mode; MovedCmdCount = $oldCmds.Count; Plan = $plan; Applied = $false
-        PreviousVersion = $previousVersion; Removing = $removing; Removed = @(); RemovalProblem = ''; Desktop = $desktop.Step
+        PreviousVersion = $previousVersion; Removing = $removing; Removed = @(); RemovalProblem = ''; Desktop = $desktop.Step; DesktopOldStays = $false
     }
     # The target is not named, since the stick's folder names can be private.
     $action = if ($mode -eq 'Finish') { 'Finish the removal of Launcher.previous.remove' }
@@ -1067,11 +1075,11 @@ function Invoke-PvmDeploy {
         try { $result.Removed = @(Complete-DeployRemoval -Target $Target -CmdSource $cmdSource) }
         catch { throw "Launcher already holds $version, but Launcher.previous.remove could not be removed, and nothing else was changed. Check what it holds, remove it or move it away. $(Format-DeployCause -ErrorRecord $_)" }
         $result.Applied = $true
-        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
         return $result
     }
     if ($mode -eq 'Desktop') {
-        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
         $result.Applied = $true
         return $result
     }
@@ -1127,7 +1135,7 @@ function Invoke-PvmDeploy {
             throw "The launcher could not be put in place. Rename Launcher.new to Launcher and '$CmdName.new' to '$CmdName' if they are still there. $(Format-DeployCause -ErrorRecord $_)"
         }
         $result.Applied = $true
-        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version
+        Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
         return $result
     }
 
@@ -1197,7 +1205,7 @@ function Invoke-PvmDeploy {
         try { $result.Removed = @($result.Removed) + @(Complete-DeployRemoval -Target $Target -CmdSource $cmdSource) }
         catch { $result.RemovalProblem = (Get-DeployCause -ErrorRecord $_).TrimEnd('.') }
     }
-    Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version
+    Invoke-DeployDesktopStep -Target $Target -Source $desktopSource -Desktop $desktop -Version $version -Result $result
     $result
 }
 
@@ -1243,6 +1251,9 @@ function Format-DeployReport {
         'Write' { "Start VM.desktop $(if ($done) { 'written' } else { 'would be written' }) at the stick's root, hidden on Windows." }
         'Replace' { "Start VM.desktop $(if ($done) { 'replaced' } else { 'would be replaced' }) with the clone's, hidden on Windows." }
         'Hide' { "Start VM.desktop $(if ($done) { 'marked' } else { 'would be marked' }) hidden on Windows; its content is the clone's." }
+    }
+    if ($Result.DesktopOldStays) {
+        "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy."
     }
 }
 

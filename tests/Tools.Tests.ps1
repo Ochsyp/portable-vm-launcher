@@ -444,6 +444,35 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop replaced with the clone's, hidden on Windows."
     }
 
+    It 'replaces an older one that an earlier deploy marked hidden' {
+        [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=sh -c 'exec pwsh -File `"`${1%%/*}/Launcher/Start-PortableVM.ps1`"' sh %k`n# older`n")
+        [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Hidden)
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'Replace'
+        $result.DesktopOldStays | Should -BeFalse
+        Test-TestDesktop | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:target -Force -Name | Where-Object { $_ -like 'Start VM.desktop*' }) | Should -BeExactly @('Start VM.desktop')
+    }
+
+    It 'says so when the old version of a replaced one stays beside it' {
+        [IO.File]::WriteAllText($script:desktop, "[Desktop Entry]`nExec=sh -c 'exec pwsh -File `"`${1%%/*}/Launcher/Start-PortableVM.ps1`"' sh %k`n# older`n")
+        # A program holds the old version longer than the safe write waits. The module stays as
+        # loaded here, so that its mocks hold during the deploy.
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Invoke-PvmSleep {}
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
+        Mock -ModuleName PortableVM Remove-PvmWriteCopy { throw [IO.IOException]::new('The process cannot access the file.', [int]0x80070020) } -ParameterFilter {
+            $Path -like '*Start VM.desktop.pvm-old'
+        }
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.DesktopOldStays | Should -BeTrue
+        Test-TestDesktop | Should -BeTrue
+        @(Format-DeployReport -Result $result)[-2..-1] | Should -BeExactly @(
+            "Start VM.desktop replaced with the clone's, hidden on Windows."
+            "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy.")
+    }
+
     It 'leaves the clone''s own file untouched, writing nothing to it' {
         Add-TestDesktop -Root $script:target
         $written = (Get-Item -LiteralPath $script:desktop -Force).LastWriteTimeUtc
