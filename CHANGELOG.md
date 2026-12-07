@@ -292,12 +292,13 @@ All notable changes to this project are listed here. The format follows
   the launcher runs as the user, takes the same lock, and stops a run as root, since VirtualBox
   would keep the VM's files as root's. After every check and before the first write it asks once per
   plug-in for the administrator password, through pkexec, which gives the user access to the stick's
-  whole disk with setfacl until the stick is unplugged; nothing is installed on the PC, and a dry
-  run asks nothing. A Data part that Linux opened read-only is named before the log's own stop. The
-  script shows its messages and questions with zenity, or else xmessage, No by default, and keeps
-  the stick's folder, the home folder and devices out of its log lines as the module does. The stop
-  for an open partition of the VM says how to close it in the file manager and that Data is the one
-  to open. A system other than Windows and Linux still stops with a plain message.
+  whole disk with setfacl until the stick is unplugged or ejected, or the PC restarts; nothing is
+  installed on the PC, and a dry run asks nothing. A Data part that Linux opened read-only is named
+  before the log's own stop. The script shows its messages and questions with zenity, or else
+  xmessage, No by default, and keeps the stick's folder, the home folder and devices out of its log
+  lines as the module does. The stop for an open partition of the VM says how to close it in the
+  file manager and that Data is the one to open. A system other than Windows and Linux still stops
+  with a plain message.
 - The deploy puts `Start VM.desktop` on the stick. Once the new launcher is in place, it writes the
   clone's file at the stick's root through the safe write when it is missing or differs, and marks
   it hidden, so Windows' Explorer does not show it. An equal file stays untouched, so the Linux
