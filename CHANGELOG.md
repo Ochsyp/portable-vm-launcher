@@ -544,5 +544,8 @@ Compared with the launcher on a stick before the redesign:
   of the stick's made-up Windows path, one read an error's cause while the test file told the
   launcher it ran on Windows, and one expected an open log to block its move, which only Windows
   does; that test now runs on Windows only.
+- `tests\run-checks.ps1` exited 0 when Invoke-Pester returned no result, as when another version
+  of Pester was loaded first, so a run that tested nothing passed. It now fails with a plain line
+  that says nothing was tested. `tests\Repo.Tests.ps1` pins this.
 
 [Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/commits/main
