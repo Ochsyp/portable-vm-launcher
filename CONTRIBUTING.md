@@ -109,16 +109,20 @@ PowerShell 5.1 and in PowerShell 7 on Windows) and `system` (`ci/system`, the te
 tagged `WindowsOnly`, in PowerShell 7 on Linux). Tests tagged `DesktopOnly` or `CoreOnly` hold the
 cases of one edition of PowerShell; each edition leaves out the other's.
 
-The tests mock everything that reads the PC, so they never touch a disk or a VM (see
-[Test data](#test-data)). Two kinds of test are the exceptions, and they run only in `ci/system`:
+Two kinds of test reach past the mocks that [Test data](#test-data) describes, so they never run
+outside `ci/system`:
 - Tests tagged `LoopDisk` use test disks made from image files. `ci/system` makes them with
   `sudo` for `losetup`, `mount` and `umount` and nothing else, and the tests refuse to run
   outside GitHub Actions.
 - Tests tagged `LinuxOnly` read the running Linux.
 
 `tools\Find-PrivateData.ps1 -History` looks for the values of the real settings file and the
-denylists in git's index and the whole history; run it by hand now and then, and before a
-release.
+denylists in git's index and the whole history. Run it by hand now and then, and before a
+release:
+
+```text
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Find-PrivateData.ps1 -History
+```
 
 ## Test data
 

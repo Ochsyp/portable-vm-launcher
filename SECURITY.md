@@ -29,8 +29,8 @@ used on.
 
 ## Known exposure
 
-- Write access to the stick is not guarded, as the trust model says. That is accepted: the stick
-  stays under the owner's control.
+- Whoever can write to the stick decides what runs as administrator on each PC it is plugged
+  into, as the trust model says. That is accepted: the stick stays under the owner's control.
 - Any program on the PC, under any account, can create or hold the launcher's lock
   (`Global\PortableVM-Launcher`) and so keep it from starting the VM; it cannot make the launcher
   start anything.
@@ -72,9 +72,10 @@ Workstation, VirtualBox and its `VBoxManage`, and Windows' own commands.
   no source calls a Storage command other than a read, or a CIM or WMI method, that the
   inventory tool calls nothing that writes, that the module writes files only through its safe
   write, the log aside, and deletes only the copies that write makes, and that the deploy tool
-  writes files only through that safe write. The deploy tool deletes only an earlier launcher copy
-  that a deploy wrote, as the README's [Install or update](README.md#install-or-update) says.
-  The stick-check tool, `tools\Compare-StickDryRun.ps1`, changes the stick only through the deploy
+  writes files only through that safe write. The deploy tool deletes one thing: the earlier
+  launcher copy that the new `Launcher.previous` replaces, and only when every file in it is what
+  a deploy wrote. It never touches `LauncherData`, the VM files or any other folder. The
+  stick-check tool, `tools\Compare-StickDryRun.ps1`, changes the stick only through the deploy
   tool and, with `-AlsoVirtualBox`, the safe write of the settings, and writes its own files only
   below its output folder on the PC. The read-only check, `tools\Test-StickState.ps1`, writes,
   moves, deletes and starts nothing, which `tests\Repo.Tests.ps1` checks too.

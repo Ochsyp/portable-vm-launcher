@@ -115,8 +115,7 @@ The start shows that step as a question, with No as the default. It says what a 
 such as the file as it is now when the step puts its version before back. On Yes it takes exactly
 that step, checks the file again and goes on, and the start then makes its change again. On No it
 stops, and you can take the step by hand. While VMware, VirtualBox or VirtualBox's background
-service runs, it does not ask and stops with the step. A dry run asks nothing; it logs that a real
-start would ask.
+service runs, it does not ask and stops with the step.
 
 The fix deletes nothing. A file the step removes goes to
 `LauncherData\backups\removed\<date-time>`, under its path below the stick folder, from where
@@ -133,13 +132,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Launcher\Start-PortableVM
 ```
 
 Where a real start would stop, a dry run logs `DRY RUN - a real start would stop here: ...`. It
-carries on with the other checks, and exits with 1 and the first such message. Some stops leave
+carries on with the other checks and ends with the first such message. Some stops leave
 nothing to check after them, such as settings with problems, another disk at the drive letter, a
 missing hypervisor or another run in progress. They end a dry run with a `STOPPED:` line, as they
 end a real start; after an earlier would-stop line, the dry run still exits with that line's
 message. A dry run exits with 1 exactly when its log has such a line.
 
-A dry run does not ask whether to resume a saved state; it logs that a real start would ask. It
+A dry run asks no question, neither whether to set right a write that did not finish nor whether
+to resume a saved state; it logs that a real start would ask. It
 does not ask VBoxManage for the VM list or the VM's state after it has checked the files, since
 that would start VirtualBox's background service with the stick's files. While that service runs,
 it waits for it like a real start.
@@ -166,7 +166,7 @@ give `-Target` for a stick folder that lies deeper. The deploy always needs `-Ta
 | `LauncherData\settings.psd1` | Your settings, copied from `examples\settings.example.psd1` |
 | `LauncherData\logs\launcher.log` | The log of every run (see [Log](#log)); full or older logs are kept beside it as `launcher-<date>-<time>.log` |
 | `LauncherData\backups\` | The first version of each file the launcher rewrites, and the version before its latest rewrite (`*.previous.*`), at its path below the stick folder; descriptor copies are disarmed |
-| `LauncherData\backups\legacy\` | What `-MigrateSettings` moved there: the old settings file and the old copies from beside the VM files |
+| `LauncherData\backups\legacy\` | What `-MigrateSettings` moved there: the old settings file and the copies an older launcher kept beside the VM files |
 | `Launcher.previous\` | The one earlier launcher: the one that the last deploy replaced |
 | `VMware\` | The VMware VM (`.vmx`) and its raw-disk descriptor |
 | `VirtualBox\` | The VirtualBox home: `VirtualBox.xml`, the VM folder and its descriptor |
@@ -224,7 +224,7 @@ of the process that wrote it:
   request for administrator rights, a declined or failed request, a `PortableVM.psm1` that
   cannot be loaded, and an error that no step handles. Each is one `STOPPED:` line, with the
   error's details where there was one, and has no start or End line. A declined or failed request
-  exits with 0, the others with 1.
+  adds `Error detail:` lines, and exits with 0; the others exit with 1.
 - Before Windows asks for administrator rights, the launcher logs `Asking for administrator
   rights`; the elevated run follows under another process ID. When the request line is the last
   line of `launcher.log`, the elevated launcher did not run, and an elevated dry run shows why. A
@@ -298,8 +298,7 @@ It reads the stick's identity as the launcher checks it. It finds the one `.vmx`
 `VirtualBox.xml` below that folder; `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome` name
 them when there are more. It writes the file only when there is none and only when each VM file
 attaches one raw disk on the stick, and never replaces one. It needs no administrator rights and
-prints key names, never values. Without `-Target` it takes the one folder with a `Launcher`
-folder at a drive's root or one level below.
+prints key names, never values.
 
 - With `-Compare` it writes nothing on the stick. It names the keys that differ from the settings
   there, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. On
@@ -366,9 +365,9 @@ place and checked.
 - A changed `Launcher` stops it too while a `Launcher.previous` exists, because that `Launcher`
   would become the only way back.
 - If a deploy is cut off, the next one finishes the removal or names the renames to do.
-- A deploy of the commit that `Launcher` already holds, file for file, changes nothing, so the
-  earlier version stays in `Launcher.previous`. It only brings `Start VM.desktop` in line with the
-  clone, if that differs.
+- A deploy of the commit that `Launcher` already holds, file for file, stops before any change,
+  so the earlier version stays in `Launcher.previous`. The one exception: it brings
+  `Start VM.desktop` in line with the clone, if that differs.
 
 A stick whose settings are still in `Launcher\settings.psd1`, from a launcher before phase 3,
 needs one deploy with `-MigrateSettings`; try it with `-WhatIf` first, which prints the plan:
@@ -380,11 +379,11 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-Portabl
 It writes `LauncherData\settings.psd1` as schema 2 with every value and comment of the old file,
 adds `-VmDisplayName` and `-GuestName` when you give them, and keeps a copy of the old file in
 `LauncherData\backups\legacy\Launcher`. It moves `Launcher\launcher.log` to `LauncherData\logs`.
-It moves the old copies from beside the VM files (`*.vmdk.orig`, `*.vbox.launcher-backup`,
-`VirtualBox.xml.launcher-backup`) to `LauncherData\backups\legacy`, where it disarms the
-descriptor copies. Any other `*.orig` or `*.launcher-backup` file stays where it is, and the
-report counts it. A settings file without a byte order mark whose values read differently as
-UTF-8 and as ANSI is refused until it is saved with one.
+It moves the copies an older launcher kept beside the VM files (`*.vmdk.orig`,
+`*.vbox.launcher-backup`, `VirtualBox.xml.launcher-backup`) to `LauncherData\backups\legacy`,
+where it disarms the descriptor copies. Any other `*.orig` or `*.launcher-backup` file stays
+where it is, and the report counts it. A settings file without a byte order mark whose values
+read differently as UTF-8 and as ANSI is refused until it is saved with one.
 
 The code swap comes last, so the old launcher works until then. If the migration stops before the
 code swap, remove what its message names, if anything, and run the same command again. It keeps
@@ -488,7 +487,9 @@ These rules and limits hold for the current version:
   write the VM's old view of the disk over what changed in between, which can corrupt the
   guest's file system. Resume the VM through the launcher and shut the guest down first.
 - **Start and resume the VM only through the launcher**, never from the VMware or VirtualBox
-  window or library. Such a start finds no disk, as [Arm, verify, watch](#arm-verify-watch) says.
+  window or library. Between runs the disk file names no disk, so such a start finds no disk;
+  only a launcher cut off while the VM ran leaves it armed (see
+  [Arm, verify, watch](#arm-verify-watch)).
 - **VirtualBox: keep "Use Host I/O Cache" on** for the controller that holds the raw disk. With
   it off, VirtualBox takes every volume of the stick offline, the Data partition included. A
   VirtualBox start stops when it is off.
