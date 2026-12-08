@@ -197,7 +197,9 @@ Describe 'Access to the stick''s disk on Linux' {
 
     It 'stops when <Case>' -ForEach @(
         @{ Case = 'the password window was closed'; Exit = 126; Output = ''; Expect = 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.' }
-        @{ Case = 'the password was wrong'; Exit = 127; Output = 'Error executing command as another user: Not authorized'; Expect = 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.' }
+        @{ Case = 'the password was wrong'; Exit = 127; Output = 'Error executing command as another user: Not authorized'; Expect = 'The administrator password was not accepted, so the VM cannot use the stick. Nothing was started.' }
+        @{ Case = 'the window was closed, as pkexec words it'; Exit = 126; Output = 'Error executing command as another user: Request dismissed'; Expect = 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.' }
+        @{ Case = 'pkexec refused for another reason'; Exit = 127; Output = 'Error executing command as another user: Not permitted'; Expect = "The launcher could not give you access to the USB stick's disk:`n`nError executing command as another user: Not permitted`n`nNothing was started." }
         @{ Case = 'no polkit agent runs'; Exit = 127; Output = 'Error executing command as another user: No authentication agent found.'; Expect = 'No password window could be shown on this PC (no polkit agent). Nothing was started.' }
         @{ Case = 'setfacl fails'; Exit = 1; Output = 'setfacl: /dev/sdq: Operation not supported'; Expect = "The launcher could not give you access to the USB stick's disk:`n`nsetfacl: /dev/sdq: Operation not supported`n`nNothing was started." }
     ) {

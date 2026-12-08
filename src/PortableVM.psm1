@@ -3612,7 +3612,7 @@ function Get-PvmVirtualBoxStorageProblem {
 # user has it already: pkexec asks for the administrator password, and setfacl adds the user to
 # the device's ACL. Linux drops that entry when the stick is unplugged, so the password comes once
 # per plug-in. A dry run asks nothing and logs that a start would. Throws a stop when the password
-# was not given, a program is missing or the access is still refused.
+# was not given or not accepted, a program is missing or the access is still refused.
 function Grant-PvmDiskAccess {
     [CmdletBinding()]
     param(
@@ -3641,9 +3641,13 @@ function Grant-PvmDiskAccess {
     Write-PvmLog -Path $Context.LogPath -Message 'Asking for the administrator password, for access to the stick''s disk until it is unplugged'
     try { $answer = Invoke-PvmNative -FilePath $pkexec -ArgumentList @($setfacl, '-m', "u:$($uid):rw", $Device) }
     catch { $answer = [pscustomobject]@{ ExitCode = -1; Output = $_.Exception.Message } }
-    # pkexec ends with 126 when its window was closed and with 127 when it refused or found no agent.
-    if ($answer.ExitCode -eq 126 -or ($answer.ExitCode -eq 127 -and $answer.Output -match 'Not authorized')) {
+    # pkexec ends with 126 when its window was closed and with 127 when it refused, as after wrong
+    # passwords, or found no agent.
+    if ($answer.ExitCode -eq 126) {
         throw (Get-PvmStopException -Message 'The administrator password was not given, so the VM cannot use the stick. Nothing was started.')
+    }
+    if ($answer.ExitCode -eq 127 -and $answer.Output -match 'Not authorized') {
+        throw (Get-PvmStopException -Message 'The administrator password was not accepted, so the VM cannot use the stick. Nothing was started.')
     }
     if ($answer.ExitCode -eq 127 -and $answer.Output -match 'No authentication agent') {
         throw (Get-PvmStopException -Message 'No password window could be shown on this PC (no polkit agent). Nothing was started.')
