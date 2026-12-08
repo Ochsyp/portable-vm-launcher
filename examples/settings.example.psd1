@@ -43,9 +43,9 @@
     #   VmSectors          = (P.Offset + P.Size) / 512
     StickMbrSignature  = 'REPLACE-ME'
     StickSectors       = 0
-    # The VM sees sectors 0 .. VmSectors-1 of the stick (everything up to the end of the Data partition)
+    # The VM sees sectors 0 .. VmSectors-1 of the stick, everything up to the end of the Data partition.
     VmSectors          = 0
-    # First sector of the Data partition (the one this launcher lives on)
+    # The first sector of the Data partition, the one this launcher lives on.
     DataPartitionStart = 0
 
     # The paths below are relative to the folder that holds Launcher and LauncherData, use \ or /,

@@ -24,13 +24,13 @@
 # it never moves it into Launcher.previous: the file starts whichever launcher is in Launcher. A
 # deploy of the commit that Launcher holds already does only this step when the file needs it.
 #
-# A stick that still keeps its settings in Launcher\settings.psd1, as the launcher before
-# LauncherData did (schema 1), needs one run with -MigrateSettings. It checks everything first and
-# prints its plan. Then it writes LauncherData\settings.psd1 as schema 2 with every value and
-# comment kept, adding the names -VmDisplayName and -GuestName when given; keeps a copy of the old
-# file in LauncherData\backups\legacy\Launcher; moves Launcher\launcher.log to LauncherData\logs;
-# and moves the copies the old launcher kept beside the VM files (*.vmdk.orig,
-# *.vbox.launcher-backup, VirtualBox.xml.launcher-backup) to LauncherData\backups\legacy, where
+# A stick that keeps its settings in Launcher\settings.psd1 (schema 1) needs one run with
+# -MigrateSettings. It checks everything first and prints its plan. Then it writes
+# LauncherData\settings.psd1 as schema 2 with every value and comment kept, adding the names
+# -VmDisplayName and -GuestName when given; keeps a copy of the old file in
+# LauncherData\backups\legacy\Launcher; moves Launcher\launcher.log to LauncherData\logs; and moves
+# the copies the old launcher kept beside the VM files (*.vmdk.orig, *.vbox.launcher-backup,
+# VirtualBox.xml.launcher-backup) to LauncherData\backups\legacy, where
 # each descriptor copy names a disarmed device instead of a raw disk. The code swap comes last, so
 # the old launcher works until then, and the same command finishes a migration that stopped.
 #
@@ -193,7 +193,7 @@ function Write-DeployDesktopFile {
     elseif ($Desktop.Step -eq 'Replace') { $left = Write-PvmFile -Path $path -Bytes $bytes -Expected $Desktop.Current }
     if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { throw "The copy of $DesktopName does not match the clone." }
     [IO.File]::SetAttributes($path, ([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden))
-    # A copy whose removal was noted but that a program still held may be gone by now.
+    # A copy that a program still held when the safe write gave up may have gone since.
     [bool]$left -and (Test-DeployEntry -Path $left)
 }
 
@@ -232,11 +232,9 @@ function Copy-DeployFile {
     $hash
 }
 
-# Rename the folder or file $Path to $NewName in the same folder. It renames with .NET's
-# Directory.Move, which moves a file too and whose errors keep the code from Windows that
-# Get-PvmErrorCause turns into a cause: Rename-Item reports a folder that holds an open file as an
-# IOException without one. A virus scanner often holds a fresh file for a moment, so a failed
-# rename is tried twice more, half a second apart, before it throws.
+# Rename the folder or file $Path to $NewName in the same folder, with two more tries half a second
+# apart, since a virus scanner often holds a fresh file for a moment. Directory.Move moves a file
+# too and keeps the Windows error code that Get-PvmErrorCause names; Rename-Item loses it.
 function Rename-DeployItem {
     [CmdletBinding()]
     param(
@@ -425,10 +423,9 @@ function Test-DeployOwnMessage {
     $exception.GetType() -eq [System.Management.Automation.RuntimeException] -and $null -eq $exception.InnerException
 }
 
-# Return the message $Message, by default the error's own, of the error $ErrorRecord, which this
-# tool or the module wrote. When the module kept the message from Windows behind it in
-# Data['PvmDetail'], which can quote a path on the stick, that goes to -Verbose, and the message
-# says so before its final full stop.
+# Return $Message, by default the message of the error $ErrorRecord, which this tool or the module
+# wrote. A Windows message that the module kept in Data['PvmDetail'] can quote a path on the stick,
+# so it goes to -Verbose, and the returned message says so before its final full stop.
 function Get-DeployOwnMessage {
     [CmdletBinding()]
     [OutputType([string])]
@@ -448,9 +445,8 @@ function Get-DeployOwnMessage {
 }
 
 # Return the reason for the error $ErrorRecord that a message of this tool can quote: its own text
-# when this tool or the module wrote it (Get-DeployOwnMessage), else the cause without any path
-# (Get-PvmErrorCause), since the stick's folder and file names can be private. The message from
-# Windows or PowerShell goes to -Verbose.
+# (Get-DeployOwnMessage) when this tool or the module wrote it, else the cause without a path
+# (Get-PvmErrorCause), since the stick's names can be private; the full message goes to -Verbose.
 function Get-DeployCause {
     [CmdletBinding()]
     [OutputType([string])]
@@ -646,8 +642,8 @@ function Get-DeployLeftoverStep {
     foreach ($name in $names) {
         $step = Get-PvmLeftoverProblem -Path $name
         if ($step) { $step; continue }
-        # It can go between the two looks, and then there is no step. One that the folder still lists
-        # could not be looked at.
+        # A copy that went between the listing and the look needs no step; one the folder still
+        # lists could not be looked at.
         if (Test-DeployListed -Path "$name.pvm-old", "$name.pvm-tmp") { "A write of $name did not finish, and its copy beside it cannot be looked at, as with a path that is too long. Look at it by hand." }
     }
 }
@@ -666,9 +662,9 @@ function Test-DeployListed {
 
 # Disarm the descriptor copy $Path in place (ConvertTo-PvmDisarmedDescriptorText, every other
 # byte kept) through the launcher's safe write (Write-PvmFile), and return whether it changed.
-# Copies that an earlier write left beside it stop it, a disarmed copy too, as does an armed
-# version that cannot be removed after the disarm, with the step to take behind -Verbose; one that
-# went by itself after the tries stops nothing when the copy reads back as written (Test-PvmWriteDone).
+# Copies that an earlier write left beside it stop it, disarmed or not. So does an armed version
+# that cannot be removed after the disarm, with the step to take behind -Verbose; one that went by
+# itself after the tries stops nothing when the copy reads back as written (Test-PvmWriteDone).
 # The tool removes nothing it did not write in the same step.
 function Set-DeployDisarmedCopy {
     [CmdletBinding(SupportsShouldProcess)]
@@ -860,10 +856,10 @@ function Move-DeployLegacyData {
 # (no Launcher folder), Update (settings in LauncherData), Migrate (schema 1 settings), Resume (a
 # migration that stopped after it created LauncherData) or Finish (Launcher holds this commit
 # already, and only a removal left by an earlier deploy is done); MovedCmdCount, the old launcher
-# .cmd files moved into Launcher.previous; Plan, a migration's plan (Get-DeployMigrationPlan); Applied, $false
-# under -WhatIf; PreviousVersion, what Launcher.previous holds afterwards; Removing and Removed,
-# the versions of the older copies it would delete and did delete; and RemovalProblem, why an older
-# copy stayed after a deploy that otherwise worked.
+# .cmd files moved into Launcher.previous; Plan, a migration's plan (Get-DeployMigrationPlan);
+# Applied, $false under -WhatIf; PreviousVersion, what Launcher.previous holds afterwards; Removing
+# and Removed, the versions of the older copies it would delete and did delete; and
+# RemovalProblem, why an older copy stayed after a deploy that otherwise worked.
 function Invoke-PvmDeploy {
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([pscustomobject])]
@@ -994,7 +990,7 @@ function Invoke-PvmDeploy {
         $plan = Get-DeployMigrationPlan -Target $Target -VmDisplayName $VmDisplayName -GuestName $GuestName -Resume:($mode -eq 'Resume')
     }
 
-    # The .cmd files are checked now, so that nothing they hold can stop the last step after the swap.
+    # The .cmd files are checked before any change, so that nothing they hold can stop the last step.
     try { $oldCmds = @(Find-DeployLauncherCmd -Folder $Target) }
     catch { throw "A .cmd file at the target cannot be read, so the old launcher .cmd cannot be found. $(Format-DeployCause -ErrorRecord $_)" }
     if ($mode -eq 'Install' -and $oldCmds.Count -gt 0) {
@@ -1008,7 +1004,7 @@ function Invoke-PvmDeploy {
             throw 'Launcher holds a file with the name of an old launcher .cmd, which would block moving the .cmd into Launcher.previous. Move that file out of Launcher first.'
         }
     }
-    # The launcher file for Linux is checked now too, so that it cannot stop the last step.
+    # The launcher file for Linux is checked before any change too, so that it cannot stop the last step.
     $desktop = Get-DeployDesktopStep -Target $Target -Source $desktopSource
 
     # A resumed migration uses what its first run staged, when it is what this run would stage.
@@ -1201,7 +1197,8 @@ function Invoke-PvmDeploy {
     }
     $result.Applied = $true
     if ($rotate) {
-        # The new launcher works by now, so a copy that cannot go is a note, not a failed deploy.
+        # The new launcher is in place and checked, so a copy that cannot go is a note, not a
+        # failed deploy.
         try { $result.Removed = @($result.Removed) + @(Complete-DeployRemoval -Target $Target -CmdSource $cmdSource) }
         catch { $result.RemovalProblem = (Get-DeployCause -ErrorRecord $_).TrimEnd('.') }
     }

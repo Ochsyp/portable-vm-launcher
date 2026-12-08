@@ -19,7 +19,7 @@
     )
 
     Rules        = @{
-        # Syntax must parse on 5.1; 7.6 keeps the door open for pwsh later.
+        # Syntax must parse in 5.1 and in PowerShell 7, which runs the launcher on Linux.
         PSUseCompatibleSyntax         = @{
             Enable         = $true
             TargetVersions = @('5.1', '7.6')

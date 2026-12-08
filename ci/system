@@ -32,7 +32,7 @@ clean_up() {
     local i left=0
     for (( i = ${#mounts[@]} - 1; i >= 0; i-- )); do
         # A folder is remembered before it is mounted, so it may be no mount yet. The kernel's list
-        # also has a mount that no longer answers.
+        # also lists a mount that does not answer.
         if grep --quiet --fixed-strings " ${mounts[i]} " /proc/self/mounts; then sudo -n umount "${mounts[i]}" || left=1; fi
     done
     for (( i = ${#loops[@]} - 1; i >= 0; i-- )); do sudo -n losetup --detach "${loops[i]}" || left=1; done
