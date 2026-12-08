@@ -139,10 +139,10 @@ end a real start; after an earlier would-stop line, the dry run still exits with
 message. A dry run exits with 1 exactly when its log has such a line.
 
 A dry run asks no question, neither whether to set right a write that did not finish nor whether
-to resume a saved state; it logs that a real start would ask. It
-does not ask VBoxManage for the VM list or the VM's state after it has checked the files, since
-that would start VirtualBox's background service with the stick's files. While that service runs,
-it waits for it like a real start.
+to resume a saved state; it logs that a real start would ask. It does not ask VBoxManage for the
+VM list or the VM's state after it has checked the files, since that would start VirtualBox's
+background service with the stick's files. While that service runs, it waits for it like a real
+start.
 
 ## Layout on the stick
 
@@ -274,15 +274,17 @@ still does. The deploy itself runs on Windows only.
   whole disk until the stick is unplugged or ejected, or the PC restarts; nothing is installed on
   the PC.
 - The read-only check runs on Linux too, from a clone of this repository and without the
-  password, with the folder where the Data part is mounted:
+  password. `-Target` is the stick folder; here it is the folder where the Data part is mounted,
+  for a stick folder at the Data part's root:
 
   ```text
   pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
   ```
 
-  Without `-Target` it looks below `/media` and `/run/media`. On Linux it also says whether your
-  user may use the stick's disk already, so that the next start asks for no password, and which
-  partitions in the VM's part of the stick are open.
+  For a stick folder one level below, add its name to that path. Without `-Target` it looks
+  below `/media` and `/run/media`, at the mounted Data part and one level below. On Linux it
+  also says whether your user may use the stick's disk already, so that the next start asks for
+  no password, and which partitions in the VM's part of the stick are open.
 
 ## Settings
 

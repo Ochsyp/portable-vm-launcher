@@ -29,8 +29,8 @@ used on.
 
 ## Known exposure
 
-- Whoever can write to the stick decides what runs as administrator on each PC it is plugged
-  into, as the trust model says. That is accepted: the stick stays under the owner's control.
+- Write access to the stick, which the trust model describes, is accepted as an exposure: the
+  stick stays under the owner's control.
 - Any program on the PC, under any account, can create or hold the launcher's lock
   (`Global\PortableVM-Launcher`) and so keep it from starting the VM; it cannot make the launcher
   start anything.
