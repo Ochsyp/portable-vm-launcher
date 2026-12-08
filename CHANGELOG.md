@@ -531,6 +531,11 @@ Compared with the launcher on a stick before the redesign:
   VirtualBox's background service of your own Windows session makes a start wait, and its stop
   message says to close every VirtualBox window and wait until the service has ended. With
   `Hypervisor = 'VirtualBox'` and only VMware installed, the message names VirtualBox as missing.
+- The README, CONTRIBUTING, SECURITY, `docs\stick-tests.md` and the comments in the code and the
+  tests are in plain words, in the present tense, and say each fact once. The README's "Layout on
+  the stick" names the stick folder, which may lie below the Data partition's root. Its new
+  section "Check the stick" holds the read-only check. The checks to run and the stick checks of
+  a pull request moved to CONTRIBUTING. No code changed.
 
 ### Fixed
 

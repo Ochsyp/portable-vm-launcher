@@ -153,7 +153,7 @@ Describe 'Checking settings against schema 2' {
         @{ Key = 'VirtualBoxVmUuid'; Value = '5CA1AB1E-0000-4000-8000-000000000001' }
         @{ Key = 'VmDisplayName'; Value = 'Forty characters long, which is the most' }
         @{ Key = 'GuestName'; Value = 'x' }
-        # Keys that are no longer used pass whatever their value, so none of them stops a start.
+        # Unused keys pass whatever their value, so none of them stops a start.
         @{ Key = 'HideDataPartition'; Value = 'false' }
         @{ Key = 'HideDataPartition'; Value = 0 }
         @{ Key = 'ProtectBootArea'; Value = 'off' }
@@ -324,8 +324,7 @@ Describe 'Filling in the defaults' {
         $merged['Hypervisor'] | Should -BeExactly 'Auto'
         $merged['VMwareView'] | Should -BeExactly 'Window'
         $merged['SavedStatePolicy'] | Should -BeExactly 'Ask'
-        # HideDataPartition and ProtectBootArea are no longer used; only a file that sets one has a
-        # value.
+        # HideDataPartition and ProtectBootArea do nothing; only a file that sets one has a value.
         $merged['HideDataPartition'] | Should -BeNullOrEmpty
         $merged['ProtectBootArea'] | Should -BeNullOrEmpty
         $merged['IsExample'] | Should -BeFalse
@@ -524,7 +523,7 @@ Describe 'The example settings' {
 
 Describe 'Turning schema 1 text into schema 2' {
     BeforeAll {
-        # Schema 1 settings as the launcher before LauncherData read them, with comments and CRLF.
+        # Schema 1 settings as the older layout keeps them in Launcher, with comments and CRLF.
         $script:schema1 = (@('# My settings, @{ in a comment', '@{', '    # Which program runs the VM', "    Hypervisor = 'Auto'",
                 "    StickMbrSignature = '5CA1AB1E'", '    StickSectors = 4000000', '    VmSectors = 3900000', '    DataPartitionStart = 2500000',
                 "    VirtualBoxVmUuid = '5ca1ab1e-0000-4000-8000-000000000001'", "    VirtualBoxHome = 'VirtualBox'",

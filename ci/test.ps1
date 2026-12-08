@@ -4,7 +4,7 @@
 # A failed or skipped test fails the stage (-FailOnSkip). install-tools has put the pinned Pester
 # on the module path, which PowerShell 7 reads too. Exits with the first failing run's code.
 # Under run-stage on a Windows runner, whose account is an administrator, Git Bash turns on the
-# backup and restore privileges for this script, and with them a Deny rule no longer stops a read.
+# backup and restore privileges for this script, and with them a Deny rule does not stop a read.
 # Some tests set such a rule to make a folder or file unreadable, as it is for the launcher's
 # user, so this script turns both privileges off in its own token first; the test runs it starts
 # inherit that.

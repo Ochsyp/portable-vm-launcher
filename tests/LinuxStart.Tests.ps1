@@ -160,7 +160,7 @@ Describe 'Access to the stick''s disk on Linux' {
         $script:log = Join-Path $script:folder 'l.log'
         $script:context = [pscustomobject]@{ LogPath = $script:log; Names = $script:names; DryRun = $false; WouldStop = '' }
         Mock -ModuleName PortableVM Write-Host {}
-        # Linux refuses the device until the password was given.
+        # Linux refuses the device until the password is given.
         $script:given = $false
         Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $script:given }
         Mock -ModuleName PortableVM Invoke-PvmFindProgram { "/usr/bin/$Name" }

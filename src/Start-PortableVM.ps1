@@ -79,8 +79,8 @@ function Get-PathCause([Exception]$Exception, [string]$Path) {
 }
 
 # Return $Message, followed after a blank line by the note that it could not be logged when
-# $Problem gives the cause; a cause that names only the type of an error gets "of" before it after
-# "because", as Format-PvmBecause in the module does.
+# $Problem gives the cause. A cause that names only an error's type reads "because of <cause>", as
+# Format-PvmBecause in the module words it.
 function Add-LogNote([string]$Message, [string]$Problem) {
     if (-not $Problem) { return $Message }
     $because = if ($Problem.StartsWith('an error of type ')) { "of $Problem" } else { $Problem }
@@ -296,11 +296,10 @@ function Test-LockHeld([string]$Name) {
     }
 }
 
-# Before the step below asks for administrator rights: when another run holds the lock, return the
-# busy result (Get-PvmBusyMessage in the module), so that a second double-click gets no prompt;
-# else log the request and let Show-Message log a declined or failed one. A dry run, a process
-# that has the rights, or a run on Linux, which needs none, asks for nothing, and the module checks
-# the lock itself.
+# Before the step below asks for administrator rights: return the busy result (Get-PvmBusyMessage
+# in the module) when another run holds the lock, so a second double-click gets no prompt; else log
+# the request, and Show-Message logs a declined or failed one. A dry run, a process with the rights
+# and a run on Linux ask for nothing; the module then checks the lock itself.
 function Invoke-RightsRequest {
     if (-not $script:OnWindows -or $DryRun -or (Test-Administrator)) { return }
     if (Test-LockHeld -Name 'Global\PortableVM-Launcher') {

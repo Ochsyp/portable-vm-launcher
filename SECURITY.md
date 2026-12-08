@@ -23,14 +23,14 @@ used on.
   change this, since anyone who can change the script can change `Start VM.cmd` as well.
 - At each start through the launcher, the VM gets only a disk whose MBR signature, size,
   512-byte sectors and Data partition position match the settings, and never the PC's own
-  Windows disk. The README lists the known limits of these checks.
+  Windows disk. The README's "What it does" describes these checks.
 - Raw-disk VMs need the hypervisor to run elevated. Shared folders, drag and drop and shared
   clipboards then act on the host with administrator rights, so keep them off for this VM.
 
 ## Known exposure
 
-- Whoever can write to the stick decides what runs as administrator on each PC it is plugged
-  into, as the trust model says. That is accepted: the stick stays under the owner's control.
+- Write access to the stick, which the trust model describes, is accepted as an exposure: the
+  stick stays under the owner's control.
 - Any program on the PC, under any account, can create or hold the launcher's lock
   (`Global\PortableVM-Launcher`) and so keep it from starting the VM; it cannot make the launcher
   start anything.
@@ -56,8 +56,7 @@ Workstation, VirtualBox and its `VBoxManage`, and Windows' own commands.
   of VM files. All of `LauncherData` is gitignored; only `examples\settings.example.psd1`, with
   placeholders, is committed.
 - The launcher reads the settings as data: it parses the file and accepts only plain values,
-  so nothing in it runs. Whoever can write to the stick still decides what runs, as the trust
-  model says.
+  so nothing in it runs.
 - The VM folders hold UUIDs, MAC addresses and host details, and stay on the stick.
 - The stick-check tool prints and saves kinds of log lines, counts and the deploy's own lines,
   never a raw log line. A run with `-AlsoVirtualBox` keeps a copy of the settings in its run

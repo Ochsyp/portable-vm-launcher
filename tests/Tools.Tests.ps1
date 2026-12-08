@@ -1,8 +1,8 @@
-# Tests of tools\Deploy-PortableVM.ps1, tools\Get-StickInventory.ps1, tools\Compare-StickDryRun.ps1
-# tools\Test-StickState.ps1 and tools\New-StickSettings.ps1 on a synthetic clone and stick in TestDrive. Each tool is
-# dot-sourced for its functions, which skips its main block, and the functions that read the PC
-# (processes, git, disks, registry) are mocked. The deploy tool
-# imports the clone's src\PortableVM.psm1, so the fake clone holds a copy of the real module.
+# Tests of tools\Deploy-PortableVM.ps1, tools\Get-StickInventory.ps1, tools\Compare-StickDryRun.ps1,
+# tools\Test-StickState.ps1 and tools\New-StickSettings.ps1 on a synthetic clone and stick in
+# TestDrive. Each tool is dot-sourced for its functions, which skips its main block, and the
+# functions that read the PC (processes, git, disks, registry) are mocked. The deploy tool imports
+# the clone's src\PortableVM.psm1, so the fake clone holds a copy of the real module.
 
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
@@ -29,7 +29,7 @@ BeforeAll {
     }
 
     # Return the schema 1 settings.psd1 text of the synthetic stick, with a comment and CRLF, as
-    # the launcher before LauncherData read it.
+    # the older layout keeps it in Launcher.
     function Get-TestSettingsText {
         @("# The stick's settings", "@{", "    Hypervisor = 'Auto'", "    VMwareView = 'Window'", '    HideDataPartition = $false',
             "    StickMbrSignature = '5CA1AB1E'", '    StickSectors = 4000000', '    VmSectors = 3900000', '    DataPartitionStart = 2500000',
@@ -1047,8 +1047,8 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         Initialize-TestClone
         $script:target = Join-Path $TestDrive 'target'
         Remove-Item -LiteralPath $script:target -Recurse -Force -ErrorAction SilentlyContinue
-        # A stick as the launcher before LauncherData left it: settings and log in Launcher, and the
-        # copies it kept beside the files it rewrote.
+        # A stick in the older layout, without LauncherData: settings and log in Launcher, and the
+        # copies the older launcher kept beside the files it rewrote.
         Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSettingsText)
         Write-TestFile -Path (Join-Path $script:target 'Launcher\launcher.log') -Text "old log line`r`n"
         Add-TestDesktop -Root $script:target
@@ -1308,7 +1308,8 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         $copy = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
         Write-TestFile -Path "$copy.pvm-old" -Text (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')
         Write-TestFile -Path "$copy.pvm-tmp" -Text (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
-        # VMware\stick.vmdk.orig beside the VM files stands for a copy the old launcher made since.
+        # VMware\stick.vmdk.orig beside the VM files stands for a copy the old launcher made after
+        # the stop.
         $thrown = try { $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } catch { $_ }
         $thrown.Exception.Message | Should -BeLike 'The migration stopped part way at a copy below LauncherData\backups\legacy that needs a step by hand*'
         $copy | Should -Not -Exist
@@ -2218,7 +2219,8 @@ Describe 'Compare-StickDryRun: a check on a scratch stick' -Tag 'WindowsOnly' {
     It 'prints and saves nothing from the stick: no path, name, number or ID' {
         $result = Invoke-TestCompare -Arguments @{ AlsoVirtualBox = $true }
         $result.ExitCode | Should -Be 0
-        # The run folder also keeps the bytes of the settings from before -AlsoVirtualBox, which stay on the PC.
+        # The run folder also keeps the bytes of the settings from before -AlsoVirtualBox, which stay
+        # on the PC.
         $saved = @('listing.txt', 'output.txt' | ForEach-Object { [IO.File]::ReadAllText((Join-Path $script:run $_)) }) -join "`n"
         foreach ($text in @(($result.Lines -join "`n"), $saved)) {
             foreach ($value in @($script:stick, 'Kelda', 'diary', '5CA1AB1E', 'PhysicalDrive', 'Test VM', 'Q:\')) { $text.Contains($value) | Should -BeFalse -Because $value }

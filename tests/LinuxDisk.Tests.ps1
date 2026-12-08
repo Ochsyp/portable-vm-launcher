@@ -25,7 +25,8 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         $script:names = @{ VM = 'the VM'; Guest = 'the guest' }
         # The layout ci/system gives the disks.
         $script:settings = @{ StickMbrSignature = '5CA1AB1E'; StickSectors = 131072; DataPartitionStart = 34816; VmSectors = 126976 }
-        # lsblk calls the test disk a loop, and the launcher takes only a disk; nothing else changes.
+        # lsblk reports the test disk as a loop, and the launcher takes only a disk; the mock changes
+        # that type and nothing else.
         # All of the launcher's own code runs: its adapters and how it reads the answers.
         Mock -ModuleName PortableVM ConvertFrom-Json {
             Microsoft.PowerShell.Utility\ConvertFrom-Json -InputObject ("$InputObject" -replace '"type":\s*"loop"', '"type":"disk"')
@@ -101,7 +102,8 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         $result = Invoke-StickState -RepositoryPath $script:repoRoot -Target $folder
         $result.Lines | Should -Contain '  settings pass the launcher''s checks: yes'
         $result.Lines | Should -Contain '  the stick is the configured one: yes'
-        # The runner's user may or may not use the test disk; either answer comes from test.
+        # The answer comes from the system's test program and depends on the runner, so either
+        # answer passes.
         @($result.Lines | Where-Object { $_ -match '\A  this user may read and write the stick''s disk: (yes, so the next start asks for no password|no, so the next start asks for the administrator password)\z' }).Count | Should -Be 1
         $result.Lines | Should -Contain "  partitions open in the VM's part of the stick: $(if ($Kind -eq 'ext4-vm-mounted') { 'mounted' } else { 'none' })"
         $result.Lines | Should -Contain '  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it'
@@ -138,7 +140,8 @@ Describe 'The tests of a test disk' {
         $text | Should -Match ([regex]::Escape('if [[ ${GITHUB_ACTIONS:-} == true ]]; then'))
         $text | Should -Match 'shopt -s inherit_errexit'
         $text | Should -Match 'rm -rf --one-file-system'
-        # A mount is looked up in the kernel's list, which also has one that no longer answers.
+        # The script looks a mount up in the kernel's list, which also holds a mount that does not
+        # answer.
         $text | Should -Match ([regex]::Escape('/proc/self/mounts'))
         foreach ($folder in 'src', 'tools') {
             Get-ChildItem -LiteralPath ([IO.Path]::Combine($root, $folder)) -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName) -match '\bsudo\b' } | Should -BeNullOrEmpty

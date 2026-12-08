@@ -2,8 +2,8 @@
 #                   GET STICK INVENTORY
 # -------------------------------------------------------
 #
-# Reads a stick and the VM files on it and reports what the next phases of the redesign rely on,
-# without changing anything. -Root is the folder on the stick's Data partition that holds the
+# Reads a stick and the VM files on it and reports what the launcher relies on, without changing
+# anything. -Root is the folder on the stick's Data partition that holds the
 # Launcher folder, for example X:\; -SettingsPath defaults to LauncherData\settings.psd1 there, or
 # to Launcher\settings.psd1 on a stick whose settings were not migrated yet. Run it in Windows
 # PowerShell 5.1, elevated if Get-Disk needs it on this PC:
@@ -269,8 +269,8 @@ function Get-InventoryStickCheck {
     }
 }
 
-# Return the checks of the VMware files that $Settings name below $Root: the .vmx keys the next
-# phases require, the saved state, whether a disk entry that is switched on attaches the
+# Return the checks of the VMware files that $Settings name below $Root: the .vmx keys the
+# launcher relies on, the saved state, whether a disk entry that is switched on attaches the
 # descriptor, and lock folders.
 function Get-InventoryVMwareCheck {
     [CmdletBinding()]
@@ -400,7 +400,7 @@ function Get-InventoryVirtualBoxCheck {
 
 # Return the checks of the launcher's own folders below $Root, read with the settings $Settings:
 # whether LauncherData and its log are there, whether the settings are schema 2, whether Launcher
-# still holds a settings file, and whether the copies that a settings migration moved to
+# holds a settings file, and whether the copies that a settings migration moved to
 # LauncherData\backups\legacy are there and every descriptor copy among them names the disarmed
 # device rather than a raw one.
 function Get-InventoryDataCheck {

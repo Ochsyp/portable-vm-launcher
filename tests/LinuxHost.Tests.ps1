@@ -1,6 +1,6 @@
 # Tests of how the launcher finds the stick on Linux and of its stops there. Every answer of findmnt
 # and lsblk is made up, the host is mocked as Linux, and nothing of this PC is read, so they run on
-# every system and in both engines. The launcher itself still stops on Linux before it uses this.
+# every system and in both engines.
 
 BeforeAll {
     $script:previousTestFlag = $env:PVM_TEST
@@ -454,7 +454,7 @@ Describe 'The launch on Linux' {
         Mock -ModuleName PortableVM Invoke-PvmNative { throw "$FilePath was not expected." }
         Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = $script:mountJson } } -ParameterFilter { $FilePath -eq '/usr/bin/findmnt' }
         Mock -ModuleName PortableVM Invoke-PvmNative { [pscustomobject]@{ ExitCode = 0; Output = $script:blockJson } } -ParameterFilter { $FilePath -eq '/usr/bin/lsblk' }
-        # The first thing after the stick's checks; what follows is not built on Linux yet.
+        # The first step after the stick's checks throws, so a run ends right after them.
         Mock -ModuleName PortableVM Invoke-PvmGetDeviceGuard { throw 'after the checks of /media/user/DATA on /dev/sdq' }
         InModuleScope PortableVM { $script:PvmLogPlace = @() }
         $script:log = Join-Path $TestDrive 'launch.log'

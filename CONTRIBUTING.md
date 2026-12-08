@@ -96,21 +96,33 @@ sh .github/standard/bin/standard-check --local
 ```
 
 `tests\run-checks.ps1` runs PSScriptAnalyzer and the Pester tests with the versions that
-`.github/standard/bin/install-tools` pins. Locally a test may skip, as one does while a VM runs
-on the PC; CI runs every test and fails on a skipped one (`-FailOnSkip`). In Git Bash,
-`bats .github/standard/tests/FILE.bats` runs a suite of the standard, one file at a time.
+`.github/standard/bin/install-tools` pins. In PowerShell 7 on Windows it uses the pinned modules
+that are installed for Windows PowerShell, so one install serves both. When a pinned module is
+installed nowhere, it stops and prints the one `Install-Module` line that installs it for the
+current user. Locally a test may skip, as one does while a VM runs on the PC; CI runs every test
+and fails on a skipped one (`-FailOnSkip`). In Git Bash, `bats .github/standard/tests/FILE.bats`
+runs a suite of the standard, one file at a time.
 
 CI runs the standard's checks and three stages of this repository: `lint` (`ci/lint.ps1`, the
 analyzer, Windows PowerShell 5.1 on Windows), `test` (`ci/test.ps1`, every test in Windows
 PowerShell 5.1 and in PowerShell 7 on Windows) and `system` (`ci/system`, the tests that are not
 tagged `WindowsOnly`, in PowerShell 7 on Linux). Tests tagged `DesktopOnly` or `CoreOnly` hold the
-cases of one edition of PowerShell; each edition leaves out the other's. Tests tagged `LoopDisk`
-run only in `ci/system`, which makes their test disks with `sudo` for `losetup`, `mount` and
-`umount` and nothing else; they refuse to run outside GitHub Actions.
+cases of one edition of PowerShell; each edition leaves out the other's.
+
+Two kinds of test reach past the mocks that [Test data](#test-data) describes:
+- Tests tagged `LoopDisk` use test disks made from image files and run only in `ci/system`. It
+  makes the disks with `sudo` for `losetup`, `mount` and `umount` and nothing else, and the tests
+  refuse to run outside GitHub Actions.
+- Tests tagged `LinuxOnly` read the running Linux, so they run only on Linux; in CI that is
+  `ci/system`.
 
 `tools\Find-PrivateData.ps1 -History` looks for the values of the real settings file and the
-denylists in git's index and the whole history; run it by hand now and then, and before a
-release.
+denylists in git's index and the whole history. Run it by hand now and then, and before a
+release:
+
+```text
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Find-PrivateData.ps1 -History
+```
 
 ## Test data
 
@@ -118,11 +130,11 @@ Never commit a real `settings.psd1`, `launcher.log` or `launcher-*.log`, `.vmx`,
 `VirtualBox.xml` or descriptor, a `LauncherData` folder or anything from one, or any value read
 from a real disk or VM, and keep copies of a stick's files outside the repository; a copy of a
 stick's `LauncherData\settings.psd1` in the clone is gitignored and only feeds
-`tools\Find-PrivateData.ps1`. Examples and fixtures use made-up values, and UUIDs start with
-`5ca1ab1e`, which the rule packs let through. The config enables the `base`, `disk` and `vm`
-packs, with no exemption and no accepted finding: synthetic values use the ranges the packs
-exempt (`5ca1ab1e`, `example-`, `*.invalid`, `192.0.2.x`, `Synthetic` disk names), and a
-private-looking value in a test is built from fragments at run time. Code, docs and messages use
+`tools\Find-PrivateData.ps1`. Examples and fixtures use made-up values. The config enables the
+`base`, `disk` and `vm` packs, with no exemption and no accepted finding: synthetic values use the
+ranges the packs exempt (`5ca1ab1e` at the start of a UUID, `example-`, `*.invalid`, `192.0.2.x`,
+`Synthetic` disk names), and a private-looking value in a test is built from fragments at run
+time. Code, docs and messages use
 neutral names ("the VM", "the guest"), never the name of a real VM or guest system: real names
 belong only in `VmDisplayName` and `GuestName` in the stick's settings. A value with no
 recognisable shape, such as a disk signature or such a name, belongs in the maintainer's
@@ -134,9 +146,12 @@ throws instead of reading the PC.
 
 ## Tests on the stick
 
-Behaviour that needs a real raw disk is tried on scratch VMs and a VHDX test disk first, and on
-the stick only after that. [docs/stick-tests.md](docs/stick-tests.md) describes the order and
-the rules.
+A pull request that changes the launcher is checked on the stick before it is merged. Behaviour
+that needs a real raw disk is tried on scratch VMs and a VHDX test disk first, and on the stick
+only after that. The first part of each stick check is `tools\Compare-StickDryRun.ps1`, which
+deploys the clone between two dry runs and compares them.
+[docs/stick-tests.md](docs/stick-tests.md) describes the order, the rules and how to read the
+result.
 
 <!-- standard:begin releasing -->
 ## Releasing

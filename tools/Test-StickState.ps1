@@ -19,10 +19,10 @@
 # VirtualBox's VM list for Linux, the record of the last start with VirtualBox, and the last run in
 # the log by the kinds of its lines. On Linux it also tells whether this user may use the stick's
 # disk already, so that the next start asks for no password, and which partitions in the VM's part
-# of the stick are open. Each line names a check and a kind, a yes or
-# no, or a count, never a value from the stick, so the output can go into a report as it is. The
-# last line is "RESULT: OK - ...", "RESULT: ATTENTION - <what needs it>" or "RESULT: FAILED -
-# <reason>", with exit code 0, 1 or 2.
+# of the stick are open. Each line names a check and a kind, a yes or no, or a count, never a value
+# from the stick, so the output can go into a report as it is. The last line is
+# "RESULT: OK - ...", "RESULT: ATTENTION - <what needs it>" or "RESULT: FAILED - <reason>", with
+# exit code 0, 1 or 2.
 
 [CmdletBinding()]
 param([string]$Target)
@@ -227,7 +227,7 @@ function Invoke-StickState {
         if ($deployLeft.Count) { $attention.Add('what a deploy left') }
 
         # Whether the VM's own files agree with the settings, and VirtualBox's storage settings of
-        # the stick's disk, which a start checks (phase 7).
+        # the stick's disk, which a start checks.
         if ($context) {
             $files = $context.VmFiles
             $words = @{
@@ -310,7 +310,8 @@ function Invoke-StickState {
                     $points = if ($linux -and $file.Program -eq 'VMware') { 'not checked on Linux, where the launcher starts only VirtualBox' }
                     elseif (-not $found) { 'unknown, since the file is missing' } else {
                         try {
-                            # A program, such as a hypervisor, can hold the file; the rest of the report still shows.
+                            # A program, such as a hypervisor, can hold the file; the rest of the
+                            # report still shows.
                             try { $bytes = [IO.File]::ReadAllBytes($file.Path) }
                             catch { throw [IO.IOException]::new('unreadable now') }
                             $text = ConvertFrom-PvmDescriptorData -Bytes $bytes

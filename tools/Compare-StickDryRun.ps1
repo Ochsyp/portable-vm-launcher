@@ -13,14 +13,14 @@
 # result here.
 #
 # Any difference between the two dry runs fails the check, apart from the version line, the
-# Timings line, a wait line, the note on a log moved aside and the note on little free memory. -ExpectChange names each difference
-# a pull request expects, by the kinds of its two lines: 'stick found => stick found' for a changed
-# line, '=> <kind>' for an added one and '<kind> =>' for a removed one. Each expected change must
-# happen, on one line per pair of dry runs at most. -AlsoVirtualBox adds a pair of dry runs with
-# Hypervisor set to VirtualBox. -ListOnly only lists the stick's top folders. Several expected
-# changes need -Command, since through -File Windows PowerShell gives -ExpectChange only the first
-# value and binds the next ones by position to -Target, -OutputFolder and -RunFolder, which the
-# tool then refuses:
+# Timings line, a wait line, the note on a log moved aside and the note on little free memory.
+# -ExpectChange names each difference a pull request expects, by the kinds of its two lines:
+# 'stick found => stick found' for a changed line, '=> <kind>' for an added one and '<kind> =>' for
+# a removed one. Each expected change must happen, on one line per pair of dry runs at most.
+# -AlsoVirtualBox adds a pair of dry runs with Hypervisor set to VirtualBox. -ListOnly only lists
+# the stick's top folders. Several expected changes need -Command, since through -File Windows
+# PowerShell gives -ExpectChange only the first value and binds the next ones by position to
+# -Target, -OutputFolder and -RunFolder, which the tool then refuses:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "& '.\tools\Compare-StickDryRun.ps1' -ExpectChange '=> a', 'b => c'"
 #
 # It refuses, changing nothing, while a VM runs, when a write on the stick was left unfinished,
@@ -183,8 +183,8 @@ function Invoke-CompareElevated {
 
 # --- Output -----------------------------------------------------------------------------------
 
-# Return an exception whose message, which names nothing from the stick, ends the check as its
-# reason.
+# Return the exception that ends the check with the reason $Reason, which must name nothing from
+# the stick.
 function ConvertTo-CompareStop {
     [CmdletBinding()]
     [OutputType([Exception])]
@@ -345,10 +345,10 @@ function Get-CompareDecision {
     }
 }
 
-# Return how the lines $After differ from the lines $Before, compared exactly, as a list of
-# Before and After: a changed line has both, a removed line only Before ($null After) and an added
-# line only After. Lines in common stay aligned, so one added line is one difference. Between two
-# common lines, removed and added lines pair up in order, and the rest stay removed or added.
+# Return how the lines $After differ from $Before, compared exactly, as Before and After pairs: a
+# changed line has both, a removed line a $null After, an added line a $null Before. Common lines
+# stay aligned, so one added line is one difference; between two, removed and added lines pair up
+# in order, and the rest stay removed or added.
 function Get-CompareDifference {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -464,11 +464,10 @@ function Test-CompareChange {
 
 # --- The stick ---------------------------------------------------------------------------------
 
-# Return why -Target $Target, -OutputFolder $OutputFolder or -RunFolder $RunFolder cannot be
-# meant as given, or '' when none of them holds '=>', as an expected change does ('a => b', '=> b',
-# 'a =>' or 'a=>b') and no Windows path can, and $Unbound, the values no parameter took, is empty:
-# then the tool was started through powershell -File with several values after -ExpectChange,
-# which bound the next ones to those three by position and left the rest unbound.
+# Return why the arguments cannot be meant as given, or '' when they can: when $Target,
+# $OutputFolder and $RunFolder hold no '=>', which an expected change holds and no Windows path can,
+# and $Unbound, the values no parameter took, is empty. Otherwise powershell -File got several
+# expected changes and bound the next values to those three by position, the rest to none.
 function Get-CompareArgumentProblem {
     [CmdletBinding()]
     [OutputType([string])]
@@ -669,8 +668,7 @@ function Get-CompareClone {
 
 # Set the Hypervisor line of the settings file $SettingsPath to VirtualBox through the launcher's
 # safe write, changing no other byte. The bytes before go to $PendingPath on the PC first, so a
-# run that is cut off leaves the way back. Returns Original and Changed, the bytes before and
-# after.
+# cut-off run leaves the way back. Returns Original and Changed, the bytes before and after.
 function Write-CompareHypervisor {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1066,7 +1064,7 @@ function Invoke-StickCompare {
     [pscustomobject]@{ ExitCode = $exitCode; Lines = $script:CompareOutput.ToArray() }
 }
 
-# Return a new run folder below $OutputFolder, named for the time now, creating both.
+# Return a new run folder below $OutputFolder, named for the current time, creating both.
 function Get-CompareRunFolder {
     [CmdletBinding()]
     [OutputType([string])]
