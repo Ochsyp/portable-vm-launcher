@@ -328,6 +328,8 @@ All notable changes to this project are listed here. The format follows
   pins and gets `-FailOnSkip`, two tests of one edition of PowerShell are tagged `DesktopOnly`
   and `CoreOnly` instead of skipping, and `tools\Find-PrivateData.ps1` reads every denylist the
   hooks read; it now runs by hand, no longer before each push.
+- Repository standard 1.5.0: the copies and blocks of this release. The Dependabot block no longer
+  names a cooldown; this repository set none, so its entries are unchanged.
 - Arm, verify, watch, as decided in d239. At rest both disk files point at no disk: their raw-disk
   extents name `\\.\PortableVM-disarmed`, so a VM started from VMware's or VirtualBox's own window,
   or with another disk in the stick's place, writes nowhere. A start reads the stick's identity once
