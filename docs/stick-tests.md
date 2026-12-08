@@ -11,12 +11,12 @@ Such tests run in this order, and a step starts only after the one before it pas
    then an NTFS Data partition. Attach it with `Mount-DiskImage` in an elevated PowerShell;
    Windows then gives it a `PhysicalDriveN` like a USB disk. Detach it with
    `Dismount-DiskImage` when done.
-3. **The stick, without changes to the VM:** `-DryRun` runs (the README gives the command; a
-   dry run still adds its lines to the launcher's log, `LauncherData\logs\launcher.log` from
-   phase 3 on; from phase 4 on a full or old-format log is moved aside as
-   `launcher-<date>-<time>.log`, and lines are compared after their prefix, which ends at the
-   first two consecutive spaces, without the `Timings:` lines), and reading the VM files without
-   changing them.
+3. **The stick, without changes to the VM:** `-DryRun` runs, and reading the VM files without
+   changing them. The README gives the dry run's command. A dry run still adds its lines to the
+   launcher's log, `LauncherData\logs\launcher.log` (`Launcher\launcher.log` before phase 3).
+   From phase 4 on, a full or old-format log is moved aside as `launcher-<date>-<time>.log`.
+   Lines are compared after their prefix, which ends at the first two consecutive spaces, without
+   the `Timings:` lines.
 4. **The stick, one gated write at a time**, after a copy of its config text files (settings,
    `.vmx`, `.vbox`, `VirtualBox.xml` and the descriptors) is in a folder on the PC outside the
    repository.
@@ -228,7 +228,8 @@ second window and prints that window's result. It starts no VM. Then it:
 3. runs a dry run with the launcher on the stick, and deploys nothing if it fails;
 4. deploys the clone through `tools\Deploy-PortableVM.ps1`;
 5. runs the same dry run again and compares the two line by line, apart from the version line,
-   the `Timings:` line, a wait line and the note on a log moved aside;
+   the `Timings:` line, a wait line, the note on a log moved aside and the note on little free
+   memory, which changes from minute to minute;
 6. checks that `Launcher.previous` holds what `Launcher` held, that `Launcher` and
    `Start VM.cmd` are the clone's, that `Start VM.desktop` is the clone's and hidden, that every
    other file has its old hash, apart from the log, and that the top-level names are those of
@@ -258,16 +259,15 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "& '.\tools\Compare
 
 `'=> <kind>'` expects an added line and `'<kind> =>'` a removed one. Where several lines in a row
 differ, the removed and added ones pair up in order, and the output names each pair. Each
-expected change must
-happen, on one line per pair of dry runs at most; any other difference fails the check. Read the
-listing before writing an expectation about the stick's folders: `-ListOnly` prints and saves it
-and changes nothing.
+expected change must happen, on one line per pair of dry runs at most; any other difference fails
+the check. Read the listing before writing an expectation about the stick's folders: `-ListOnly`
+prints and saves it and changes nothing.
 
 `-AlsoVirtualBox` adds a second pair of dry runs with `Hypervisor` set to VirtualBox, for a pull
 request that touches that path. The tool first keeps the settings' bytes in the output folder on
-the PC, writes the change through the launcher's safe write, and puts the bytes back after each
-VirtualBox dry run; the run folder keeps that copy. If a run is cut off in between, the next run stops and says how to put the
-settings back.
+the PC. It writes the change through the launcher's safe write, and puts the bytes back after each
+VirtualBox dry run; the run folder keeps that copy. If a run is cut off in between, the next run
+stops and says how to put the settings back.
 
 The check after a VM start is not part of the tool; a pull request that needs one asks for it.
 
@@ -315,7 +315,9 @@ An answer the check cannot give at the moment, such as a disk file a running VM 
 
 It ends with `RESULT: OK - nothing needs attention`, `RESULT: ATTENTION - <what needs it>` (exit
 code 1) or `RESULT: FAILED - <reason>` (exit code 2). A disk file that does not point at the stick
-needs no attention, since the next start points it there.
+needs no attention, since the next start points it there. The result comes from the stick's state
+alone: a `Note:` line of the last run never turns it, so read the kinds of the last run's lines
+too.
 
 ## Phase 6 checks
 
