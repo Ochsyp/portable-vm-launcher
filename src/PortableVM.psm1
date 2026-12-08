@@ -5,9 +5,7 @@
 # The launcher's checks and start steps, used by Start-PortableVM.ps1 in the same folder: read
 # and check the settings, find the stick the launcher runs from and check that it is the
 # configured one, choose VMware Workstation or VirtualBox, point the VM's raw-disk descriptor at
-# the stick and start the VM. The decisions, messages and log lines are those of the launcher
-# before the redesign, apart from the changes that CHANGELOG.md lists, such as the suspend guard
-# of phase 2 and the settings checks of phase 3.
+# the stick and start the VM.
 #
 # The launcher's code lives in the Launcher folder, which each deploy replaces as a whole. What it
 # keeps between runs lives beside it in LauncherData: settings.psd1, logs\launcher.log with the
@@ -26,9 +24,9 @@
 # Global\PortableVM-Launcher (Invoke-PvmEnterLock) from before its first log line until it
 # returns. Write-PvmLog writes every line of a message as "<local time with milliseconds and UTC
 # offset> [<process ID>]  <message>", in one append that other launcher processes cannot break up,
-# and never throws. A run that holds the lock first moves a full log, or one in the format before
-# phase 4, aside as launcher-<yyyyMMdd-HHmmss>.log, and every run ends with a Timings line and an
-# End line with its exit code.
+# and never throws. A run that holds the lock first moves a full log, or one in another format,
+# aside as launcher-<yyyyMMdd-HHmmss>.log, and every run ends with a Timings line and an End line
+# with its exit code.
 
 Set-StrictMode -Version 3.0
 # Module functions do not see the caller's preference variables, so the module sets its own.
@@ -83,7 +81,7 @@ function Get-PvmNow {
 # Return the message $Message as log text: each of its lines, split at CRLF, CR or LF, after the
 # prefix "<Time as yyyy-MM-ddTHH:mm:ss.fff+hh:mm> [<ProcessId>]  ", joined with CRLF. The prefix
 # uses the invariant culture, since another culture can change the time separator. The message
-# starts after the first two consecutive spaces of a line, as it did before this format.
+# starts after the first two consecutive spaces of a line.
 function Format-PvmLogText {
     [CmdletBinding()]
     [OutputType([string])]
@@ -106,7 +104,7 @@ function Get-PvmLogProblem {
     "$(Get-Variable -Name PvmLogProblem -Scope Script -ValueOnly -ErrorAction SilentlyContinue)"
 }
 
-# Return the system's ANSI code page, in which the log and old settings files are written. Windows
+# Return the system's ANSI code page, in which the log and schema 1 settings files are written. Windows
 # PowerShell 5.1 calls it Default; PowerShell 7 calls UTF-8 Default and gives the ANSI code page
 # for code page 0. Outside Windows there is no ANSI code page, and code page 0 is UTF-8.
 function Get-PvmAnsiEncoding {
@@ -756,8 +754,9 @@ function Invoke-PvmGetSignature {
 # that holds Launcher and LauncherData, and the folder the path settings start from. Data is
 # LauncherData, with Settings (settings.psd1), Logs and Log (logs\launcher.log), Backups (the
 # first versions of the files the launcher rewrites), Legacy (backups\legacy, the copies that
-# deploy -MigrateSettings moved there from the VM folders) and State (kept free for later
-# phases). OldSettings is Launcher\settings.psd1, where the launcher read its settings before.
+# deploy -MigrateSettings moved there from the VM folders) and State (the launcher's records, such
+# as Get-PvmVirtualBoxRecordPath). OldSettings is Launcher\settings.psd1, the place of schema 1
+# settings, at which a start stops.
 function Get-PvmDataPath {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -906,9 +905,9 @@ function Test-PvmLogFormat {
 }
 
 # Move the log file $Path aside in its folder as <name>-<Time as yyyyMMdd-HHmmss><extension> when
-# it holds $MaxBytes or more, or when it starts with a line in another format (Test-PvmLogFormat),
-# as the log of a launcher before phase 4 does. Returns $null when there is nothing to move, else
-# Name, the new file name, or Problem, the cause in Get-PvmPathCause's words when the move failed.
+# it holds $MaxBytes or more, or when it starts with a line in another format (Test-PvmLogFormat).
+# Returns $null when there is nothing to move, else Name, the new file name, or Problem, the cause
+# in Get-PvmPathCause's words when the move failed.
 # It never throws, and it never replaces a file: a move onto a name that exists fails.
 function Move-PvmOldLog {
     [CmdletBinding()]
@@ -954,8 +953,8 @@ function Get-PvmDriveLetter {
 # Source, a device below /dev, the kernel's Device number of it, its FileSystem and whether it is
 # ReadOnly (Get-PvmLinuxMount); or $null where the launcher cannot find the stick's disk from it: a
 # launcher folder without a drive letter, a folder on no mount of a whole device, such as a folder
-# mounted elsewhere, a network mount, a FUSE program or the PC's own root, or another system. Throws a stop, naming the VM as $Names says, when Linux
-# cannot say.
+# mounted elsewhere, a network mount, a FUSE program or the PC's own root, or another system.
+# Throws a stop, naming the VM as $Names says, when Linux cannot say.
 function Get-PvmStickLocation {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1210,7 +1209,9 @@ function Get-PvmLinuxStickDevice {
 # 'mounted', 'used as swap' or 'opened by LVM, RAID or encryption' for the disk $Disk
 # (Get-PvmLinuxStickDevice) itself and for its partitions that start before the sector
 # $DataPartitionStart, and Open, how many of those are open; or Problem, the cause, when the stick
-# is not the disk of that plug-in any more. A partition that is mounted through a loop device, or read raw, does not show in lsblk. Throws a stop, naming the VM as $Names says, when Linux cannot say.
+# is not the disk of that plug-in any more. A partition that is mounted through a loop device, or
+# read raw, does not show in lsblk. Throws a stop, naming the VM as $Names says, when Linux cannot
+# say.
 function Get-PvmLinuxVmPartitionUse {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1273,7 +1274,7 @@ function Get-PvmReadOnlyStop {
 # Return settings schema 2, one entry per key, in the order the checks report them: its Name,
 # whether it is Required, the Default a missing key gets, the Kind of value it holds and the
 # Values that kind allows: the words of a Choice, or the extension of a Path, none for a folder.
-# A key of the Kind Unused is no longer used: any value passes, and a start notes the key.
+# A key of the Kind Unused has no effect: any value passes, and a start notes the key.
 function Get-PvmSettingSchema {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1386,7 +1387,7 @@ function Get-PvmValueProblem {
     switch ($Entry.Kind) {
         'Schema' { if (-not ($Value -is [int] -and $Value -eq 2)) { return 'must be 2, the only schema this launcher reads' } }
         'Bool' { if ($Value -isnot [bool]) { return 'must be $true or $false' } }
-        # A key that is no longer used changes nothing, so no value of it stops a start.
+        # An unused key changes nothing, so no value of it stops a start.
         'Unused' { }
         'Name' {
             if (-not ($text -and (Test-PvmNameText -Value $Value))) {
@@ -1478,8 +1479,8 @@ function Merge-PvmSetting {
 # Return the text of a settings file from its bytes $Bytes, decoded strictly. A byte order mark
 # chooses UTF-8 or UTF-16. Without one the file must be ASCII: Windows PowerShell 5.1 reads such a
 # file as ANSI, and the launcher and the tools must see the same text. -Legacy, for a schema 1
-# file that deploy migrates, reads a file without a byte order mark as ANSI, as the launcher
-# before schema 2 read it. Throws the reason, which quotes nothing from the file.
+# file that deploy migrates, reads a file without a byte order mark as ANSI, the encoding of
+# schema 1 files. Throws the reason, which quotes nothing from the file.
 function ConvertFrom-PvmDataFileByte {
     [CmdletBinding()]
     [OutputType([string])]
@@ -1741,13 +1742,13 @@ function Get-PvmWriteCopyPath {
 # or '' when there are none. The step keeps the version from before that write: the file itself,
 # or the old version beside it, which the write found unchanged. So it is right also when the new
 # version did not read back from its place, and the next run makes its change again. The one
-# exception is a descriptor that is whole and pointed away from the stick
-# (Get-PvmDisarmedRewrite): it stays, and its old version, which names the stick's disk, goes. When
-# one of the two, or both, cannot be read, such a step does not guess. $Current, for
-# a copy below the backups, is that copy as it would be made of its file now: an old version that
-# holds exactly that is from a copy put back after a failed rewrite, so the copy put back stays,
-# also when its swap stopped between the two renames. An old version that cannot be read then
-# gets a step that does not guess. Get-PvmLeftoverStep returns the same step as data.
+# exception is a descriptor that is whole and pointed away from the stick (Get-PvmDisarmedRewrite):
+# it stays, and its old version, which names the stick's disk, goes. When one of the two, or both,
+# cannot be read, such a step does not guess. $Current, for a copy below the backups, is that copy
+# as it would be made of its file now: an old version that holds exactly that is from a copy put
+# back after a failed rewrite, so the copy put back stays, also when its swap stopped between the
+# two renames. An old version that cannot be read then gets a step that does not guess.
+# Get-PvmLeftoverStep returns the same step as data.
 function Get-PvmLeftoverProblem {
     [CmdletBinding()]
     [OutputType([string])]
@@ -2021,13 +2022,12 @@ function Remove-PvmWriteCopy {
 # and then take the file's place; a replaced version stays as <Path>.pvm-old until the new one
 # reads back from its place, and when it does not, both stay for the step by hand
 # (Get-PvmLeftoverProblem). It removes only those two copies of its own, and on Linux the file it
-# just created when the system does not confirm it. A refusal throws a
-# message that names no path, with the details in Data['PvmDetail'] and one of these codes in
-# Data['PvmWrite']: Leftover, Exists, Missing, NotAFile, ReadOnly, Link, Changed, ReadBack or, on
-# Linux (Sync-PvmFolder), Sync before anything changed or SyncAfter once the new version took its
-# place.
-# Errors of Windows pass on as they are. Returns '', or the name of the old version when three
-# tries a second apart could not remove it, at which the next write of the file stops.
+# just created when the system does not confirm it. A refusal throws a message that names no path,
+# with the details in Data['PvmDetail'] and one of these codes in Data['PvmWrite']: Leftover,
+# Exists, Missing, NotAFile, ReadOnly, Link, Changed, ReadBack or, on Linux (Sync-PvmFolder), Sync
+# before anything changed or SyncAfter once the new version took its place. Errors of Windows pass
+# on as they are. Returns '', or the name of the old version when three tries a second apart could
+# not remove it, at which the next write of the file stops.
 function Write-PvmFile {
     [CmdletBinding()]
     [OutputType([string])]
@@ -2117,7 +2117,7 @@ function Write-PvmFile {
 # with the Data partition, from sector DataPartitionStart on, blanked: the guest reads zeros there,
 # and its writes there are dropped. The stick is named in one extent only, and no part of it is
 # read-only: VirtualBox opens a device that two extents name once, with the first extent's access,
-# so a read-only boot area in front made it refuse every write of the guest. The createType is
+# so a read-only boot area in front would make it refuse every write of the guest. The createType is
 # 'fullDevice', which VMware needs for this layout: in 'partitionedDevice' mode it insists on its
 # own partition-table copy and refuses the descriptor.
 function Get-PvmDiskLayout {
@@ -2136,7 +2136,7 @@ function Get-PvmDiskLayout {
 
 # Return the raw-disk layout (Get-PvmDiskLayout) for a start in either program on the raw disk
 # $Drive, as $Context and its Settings describe. Each of the settings HideDataPartition and
-# ProtectBootArea, which are no longer used, gets a note in the log when the file names it.
+# ProtectBootArea, which have no effect, gets a note in the log when the file names it.
 function Get-PvmStartLayout {
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -2469,10 +2469,10 @@ function Save-PvmFirstCopy {
 # that the version before the latest rewrite is one copy away. A copy that holds those bytes
 # already stays as it is. With -Disarm the bytes are a descriptor's, and the copy names the
 # disarmed device. When it replaced a copy, it returns the bytes it replaced (Replaced) and wrote
-# (Written), with which Restore-PvmPreviousCopy puts that copy back if the rewrite then fails. A
-# version before of the copy that cannot be removed throws a Leftover refusal, or an OldStays one when
-# no step is there for it; one that went by itself after the tries gets a note in the log at $LogPath
-# when the copy is whole (Test-PvmWriteDone).
+# (Written), with which Restore-PvmPreviousCopy puts that copy back if the rewrite then fails. An
+# old version beside the copy that cannot be removed throws a Leftover refusal, or an OldStays one
+# when no step is there for it; one that went by itself after the tries gets a note in the log at
+# $LogPath when the copy is whole (Test-PvmWriteDone).
 function Save-PvmPreviousCopy {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -2989,7 +2989,7 @@ function Get-PvmDriveLetterChange {
     catch { throw (Get-PvmStopException -Message "$Path is not UTF-8 text, as VirtualBox writes it, so the launcher does not change its drive letters. Nothing was started.") }
     $new = ConvertTo-PvmDriveLetterText -Text $text -Root $Root -Letter $Letter -Known $Known
     $name = [IO.Path]::GetFileName($Path)
-    # -eq ignores case, as before the redesign, so a letter that differs only in case stays.
+    # -eq ignores case, so a letter that differs only in case stays.
     if ($new -eq $text) {
         Write-PvmLog -Path $LogPath -Message "${name}: drive letter OK"
         return $null
@@ -3267,9 +3267,9 @@ function Get-PvmVirtualBoxState {
 
 # Return the disk files that the .vmx settings $Values (ConvertFrom-PvmVmxText) of the .vmx $Vmx
 # attach: each <bus><n>:<m>.fileName on an ide, sata, scsi or nvme bus whose device is present,
-# on a controller that is not switched off, is no CD drive and names a .vmdk. Each has its Key, such as scsi0:0, its Bus, the controller's
-# VirtualDev and the File as the .vmx names it, with its Path (Resolve-PvmVmFilePath) relative
-# to the .vmx folder.
+# on a controller that is not switched off, is no CD drive and names a .vmdk. Each has its Key,
+# such as scsi0:0, its Bus, the controller's VirtualDev and the File as the .vmx names it, with its
+# Path (Resolve-PvmVmFilePath) relative to the .vmx folder.
 function Get-PvmVmxDisk {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -3665,8 +3665,9 @@ function Grant-PvmDiskAccess {
 # Return the message of the stop for a start in $Program, VMware or VirtualBox, when, on Windows,
 # a partition of the stick other than Data is mounted before the Data partition, in the part of the
 # stick the VM uses (Get-PvmMountedVmPartition), or when the partitions cannot be read; on Linux
-# when a partition there is open (Get-PvmLinuxVmPartitionUse); else nothing. VirtualBox would take such a partition away from Windows, and in either program
-# Windows refuses the guest's writes into it while it is mounted.
+# when a partition there is open (Get-PvmLinuxVmPartitionUse); else nothing. VirtualBox would take
+# such a partition away from Windows, and in either program Windows refuses the guest's writes into
+# it while it is mounted.
 function Get-PvmMountedStop {
     [CmdletBinding()]
     [OutputType([string])]
@@ -4697,7 +4698,7 @@ function Get-PvmVmListStop {
                 'VirtualBox''s VM list on the stick (VirtualBox.xml) names {vm} {Count} times, so the launcher cannot tell which .vbox file VirtualBox would use. ' +
                 'Remove the extra entries in VirtualBox, then start {vm} again. Nothing was started.'))
     }
-    # VirtualBox writes full paths; one relative to its home is left to VirtualBox, as before.
+    # VirtualBox writes full paths; one relative to its home is left to VirtualBox.
     if ($entries[0] -notmatch '\A(?:[A-Za-z]:[\\/]|[\\/])') { return '' }
     $vbox = [string]$Context.Settings['VirtualBoxVbox']
     $same = if (Test-PvmLinuxHost) {
@@ -4819,9 +4820,10 @@ function Get-PvmVersionStop {
 # Record that this system started the VM with VirtualBox's main version $Version, or the system
 # alone when the version is unknown, by a safe write (Write-PvmFile) of the record
 # (Get-PvmVirtualBoxRecordPath), unless it says so already. The saved state's system comes from the
-# record, so it is written also without a version. The record is only the launcher's note, so what a cut-off write of it left
-# beside it goes first, since the write states the truth now. It is written before any file of the
-# start changes, so a write that fails is logged to $Context.LogPath and stops the start.
+# record, so it is written also without a version. The record is only the launcher's note, so what
+# a cut-off write of it left beside it goes first, since the new write states the truth. It is
+# written before any file of the start changes, so a write that fails is logged to $Context.LogPath
+# and stops the start.
 function Write-PvmVirtualBoxRecord {
     [CmdletBinding()]
     param(
@@ -4895,8 +4897,8 @@ function Get-PvmVboxNetworkNeed {
 
 # Return the stop message when an adapter of the VM in the .vbox $Bytes is bridged to or uses a
 # host-only adapter of the PC (Get-PvmVboxNetworkNeed) that this PC lacks
-# (Invoke-PvmGetNetworkAdapterName, which names compare with on Linux exactly, on Windows in any
-# case), naming each one, else ''. VirtualBox would refuse the start with VERR_INTERNAL_ERROR and
+# (Invoke-PvmGetNetworkAdapterName; names compare exactly on Linux and in any case on Windows),
+# naming each one, else ''. VirtualBox would refuse the start with VERR_INTERNAL_ERROR and
 # name only the first. When this PC's adapters cannot be read, a start goes on. On Linux,
 # VirtualBox's background service makes its host-only adapters (vboxnet0, vboxnet1, ...) only when
 # it starts, after this check, so those names are not missing there.
@@ -5583,7 +5585,7 @@ function Invoke-PvmVirtualBox {
     $versions = Get-PvmVersionStop -Context $Context -Version $version -Record $record
     if ($versions) { Invoke-PvmStopUnlessDryRun -Context $Context -Message $versions }
 
-    # The launcher records no VirtualBox save yet, so every saved state asks before it is resumed,
+    # The launcher records no VirtualBox save, so every saved state asks before it is resumed,
     # after the checks that can still stop the start and before the first write.
     $said = ''
     if ($Context.VirtualBoxState.State -eq 'Saved') {
@@ -5751,7 +5753,8 @@ function Invoke-PvmVirtualBoxStart {
 
 # Read the stick's identity once more, right before a disk file is pointed at it: the drive the
 # launcher runs from must still be on the disk $Context found, on Linux also of the same plug-in
-# (Get-PvmDiskSequence), and that disk must still be the configured stick (Get-PvmStickProblem). Throws a stop, before any write, when either changed.
+# (Get-PvmDiskSequence), and that disk must still be the configured stick (Get-PvmStickProblem).
+# Throws a stop, before any write, when either changed.
 function Assert-PvmStickUnchanged {
     [CmdletBinding()]
     param([Parameter(Mandatory)][pscustomobject]$Context)
@@ -6069,10 +6072,9 @@ function Test-PvmVmRunningOrAssume {
 # checking every $PollSeconds, and point its disk file $Disk away from the stick (Invoke-PvmDisarm,
 # with $Copies) as soon as it has ended. VirtualBox's background service may still hold the VM's
 # files, so for VirtualBox the launcher then waits up to 60 s for it to end and reads the disk
-# file once more: should it point at the stick again, the log says so and it is pointed away once
-# more, which the log says when it is done; a file that neither reads as pointed away nor is what
-# the disarm wrote stops the launcher. Should the first try to point it away fail there, it tries
-# once more after that wait.
+# file once more: should it point at the stick again, it is pointed away once more, and the log
+# says both; a file that neither reads as pointed away nor is what the disarm wrote stops the
+# launcher. Should the first try to point it away fail there, it tries once more after that wait.
 # A check whether the VM runs that fails counts as not yet started, or as still running; once the
 # checks have failed for $FailedChecks * $PollSeconds while it runs, the launcher stops watching
 # and says so. A VM that does not start stops the launcher, after the disarm; every stop that
@@ -6336,7 +6338,7 @@ function Invoke-PortableVM {
         } catch {
             $setupError = $_
         }
-        # Only the run that holds the lock moves a full or old-format log aside.
+        # Only the run that holds the lock moves a full log, or one in another format, aside.
         $moved = if ($owned -and -not (Get-PvmLogProblem)) { Move-PvmOldLog -Path $paths.Log -Time (Get-PvmNow) } else { $null }
         Write-PvmLog -Path $paths.Log -Message "----- Start VM$runText -----"
         # VERSION is only for the log, so a missing or unreadable one never stops a start.
