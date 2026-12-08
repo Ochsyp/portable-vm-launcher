@@ -690,7 +690,7 @@ Describe 'The checks script' {
         Get-PesterProblem -Result $skipped -FailOnSkip | Should -BeLike '*2 test(s) skipped*'
     }
 
-    It 'fails the script when the result is empty' {
+    It 'fails the script on every line Get-PesterProblem returns' {
         # run-checks.ps1 sets its exit code from what Get-PesterProblem returns.
         $text = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'tests\run-checks.ps1'))
         $text | Should -Match '\$problems = @\(Get-PesterProblem -Result \$result -FailOnSkip:\$FailOnSkip\)'

@@ -136,7 +136,7 @@ try {
         $env:PVM_TEST = '1'
         try { $result = Invoke-Pester @pesterArguments }
         finally { $env:PVM_TEST = $previousTestFlag }
-        if ($null -ne $result) {
+        if ($null -ne $result -and $null -ne $result.PSObject.Properties['PassedCount']) {
             Write-Output "Pester: Passed=$($result.PassedCount) Failed=$($result.FailedCount) Skipped=$($result.SkippedCount) NotRun=$($result.NotRunCount)"
         }
         $problems = @(Get-PesterProblem -Result $result -FailOnSkip:$FailOnSkip)
