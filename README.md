@@ -468,8 +468,7 @@ The redesign removes these. Until then:
 
 The launcher's code is in `src`, the tools in `tools`, the tests in `tests`, the example
 settings in `examples` and the CI stages in `ci`. The repository follows the repository standard
-1.4.0, whose copies are listed in `.github/standard/MANIFEST`. CI runs the standard's checks (its
-copies, the privacy rules over the tree, the version, the changelog and the pull request), then
+1.5.0, whose copies are listed in `.github/standard/MANIFEST`. CI runs the standard's checks, then
 three stages of this repository: `lint`, PSScriptAnalyzer in Windows PowerShell 5.1 on Windows;
 `test`, every Pester test in Windows PowerShell 5.1 and in PowerShell 7 on Windows; and `system`,
 the tests not tagged `WindowsOnly`, in PowerShell 7 on Linux. A skipped test fails CI. The

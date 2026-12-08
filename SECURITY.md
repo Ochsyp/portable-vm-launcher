@@ -63,7 +63,7 @@ Workstation, VirtualBox and its `VBoxManage`, and Windows' own commands.
   never a raw log line. A run with `-AlsoVirtualBox` keeps a copy of the settings in its run
   folder below `%LOCALAPPDATA%\PortableVM\stick-checks`, on the PC and outside the repository.
 - The stick's identifying values (its disk signature and sizes, the VMs' UUIDs and names) are in
-  the maintainer's denylist, so the hooks refuse them in every commit and push.
+  the maintainer's denylist, which the hooks read.
   `tools\Find-PrivateData.ps1 -History` looks for the real settings' values and the denylists'
   terms in git's index and the whole history.
 
