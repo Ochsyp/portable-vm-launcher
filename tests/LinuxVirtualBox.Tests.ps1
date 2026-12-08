@@ -1,8 +1,7 @@
 # Tests of how the launcher finds and trusts VirtualBox on Linux, sees its processes, sizes the VM to
 # the PC, and stops there. What it reads is made up and the host is mocked as Linux, so they run on
 # every system and in both engines; nothing starts VirtualBox. Those tagged LinuxOnly read the
-# running Linux itself and run only there. The launcher itself still stops on Linux before it uses
-# any of this.
+# running Linux itself and run only there.
 
 BeforeDiscovery {
     # A home folder, made from fragments as CONTRIBUTING.md says.
@@ -996,8 +995,8 @@ Describe 'The running Linux' -Tag 'LinuxOnly' {
     }
 
     It 'shows the user''s own process in a session of its own, and not once it has ended' {
-        # A copy with a name of its own, so that nothing else on this system counts. Not of sleep, which
-        # can be one program of many names that goes by its own.
+        # A copy with a name of its own, so that no other process on this system counts. Not a copy
+        # of sleep, which can be a multi-call program that acts by the name it runs under.
         $program = Join-Path $script:scratch 'pvmsleeper'
         [IO.File]::Copy('/usr/bin/perl', $program)
         chmod 755 $program

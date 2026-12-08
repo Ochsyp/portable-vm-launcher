@@ -1,9 +1,7 @@
-# Characterisation tests of src\PortableVM.psm1: what the launcher decides, logs and writes, as it
-# did before the redesign, apart from the changes CHANGELOG.md lists. The stick and the PC are
-# synthetic: disks and partitions are PSCustomObjects, the stick's files live in TestDrive, with
-# the settings and the log in LauncherData, every adapter is mocked, and $env:PVM_TEST makes an
-# unmocked one throw. A test whose name says "known issue" pins behaviour that the phase it names
-# changes. tests\Settings.Tests.ps1 tests the settings checks themselves.
+# Characterisation tests of src\PortableVM.psm1: they pin what the launcher decides, logs and writes.
+# The stick and the PC are synthetic: disks and partitions are PSCustomObjects, the stick's files
+# live in TestDrive, with the settings and the log in LauncherData, every adapter is mocked, and
+# $env:PVM_TEST makes an unmocked one throw. tests\Settings.Tests.ps1 tests the settings checks.
 
 BeforeAll {
     $script:previousTestFlag = $env:PVM_TEST
@@ -396,7 +394,7 @@ Describe 'Host-neutral rules' {
         ) {
             $root = Join-Path $TestDrive 'stick'
             $joined = Join-PvmStickPath -Root $root -Path $Value
-            # On Windows exactly what Join-Path gave before, so no path the launcher uses changes there.
+            # On Windows exactly what Join-Path gives, so the launcher's paths there keep their form.
             if ($script:onWindows) { $joined | Should -BeExactly (Join-Path $root $Value) }
             else { $joined | Should -BeExactly ($root + '/' + $Value.Replace('\', '/')) }
         }
@@ -741,7 +739,8 @@ Describe 'Safe writes' -Tag 'WindowsOnly' {
     }
 
     It 'name, beside a copy put back whose swap stopped between its renames, the step that keeps the copy put back' {
-        # The copy's name is free, its version before repeats the file as it is now, and the new copy is the one put back.
+        # The copy's name is free, its version before repeats the file as it is now, and the new copy
+        # is the one put back.
         [IO.File]::WriteAllBytes("$script:file.pvm-old", $script:newBytes)
         [IO.File]::WriteAllBytes("$script:file.pvm-tmp", $script:oldBytes)
         Get-PvmLeftoverProblem -Path $script:file -Current $script:newBytes | Should -BeExactly ("A write of $script:file did not finish. To set it right, rename stick.vmdk.pvm-tmp " +
@@ -783,8 +782,8 @@ Describe 'Raw-disk descriptors' {
         $layout.Extents | Should -BeExactly @('RW 2500000 FLAT "\\.\PhysicalDrive3" 0', 'RW 1400000 ZERO')
     }
 
-    # With a read-only extent first, VirtualBox opened the device once, read-only, for both FLAT
-    # extents, and refused every write of the guest (pull request 20's stick check).
+    # With a read-only extent first, VirtualBox opens the device once, read-only, for both FLAT
+    # extents, and refuses every write of the guest.
     It 'name the stick in one extent only, and mark no part of it read-only' {
         $layout = Get-PvmDiskLayout -Drive '\\.\PhysicalDrive3' -VmSectors 3900000 -DataPartitionStart 2500000
         @($layout.Extents | Where-Object { $_ -match '^(RDONLY|NOACCESS) ' }) | Should -BeNullOrEmpty
@@ -1748,7 +1747,8 @@ Describe 'Start decision' {
         Get-PvmDecisionMessage -Kind 'VirtualBoxNotInstalled' -Context $context -Snapshot (Get-TestSnapshot) -Use 'VirtualBox' | Should -BeExactly $expected
     }
 
-    # VirtualBox on Windows writes the .vbox's stateFile with backslashes, and the same stick is read on Linux.
+    # VirtualBox on Windows writes the .vbox's stateFile with backslashes, and Linux reads the same
+    # stick.
     It 'finds a state file named with <Case>, on any system' -ForEach @(
         @{ Case = 'backslashes'; Name = 'Snapshots\x.sav' }
         @{ Case = 'slashes'; Name = 'Snapshots/x.sav' }
@@ -1915,7 +1915,7 @@ Describe 'A start' {
         It 'gives the one layout whatever ProtectBootArea says, and notes that the setting is no longer used (<Value>)' -ForEach @(
             @{ Value = $true }
             @{ Value = $false }
-            # A key that is no longer used stops no start, whatever its type.
+            # An unused key stops no start, whatever its type.
             @{ Value = 'off' }
             @{ Value = 0 }
         ) {
@@ -2461,7 +2461,8 @@ Describe 'A start' {
             foreach ($dry in $false, $true) {
                 $result = Invoke-PortableVM -LauncherPath $script:stick.Launcher -DryRun:$dry -AskResume { throw 'Nothing must be asked.' }
                 $result.ExitCode | Should -Be 1
-                # The whole message, since the comparison shows only a few characters around the first difference.
+                # The whole message, since the comparison shows only a few characters around the
+                # first difference.
                 $result.Message | Should -BeExactly $message -Because "the message was: $($result.Message)"
             }
             $after = Get-TestTreeHash -Root $script:stick.Root
@@ -3857,9 +3858,9 @@ Describe 'The VM''s own files' {
     }
 
     Context 'in the .vbox' {
-        # A stick folder at a drive root: E: now, and the .vbox may still name the letter of
-        # another PC. A path counts as on the stick when it has the stick's letter now, or when
-        # its file is there; any other path on another drive stays where it is.
+        # A stick folder at a drive root, E: on this PC, and the .vbox may name the letter of another
+        # PC. A path counts as on the stick when it has the stick's letter on this PC, or when its
+        # file is there; any other path on another drive stays where it is.
         It 'reads a location with a drive letter, the stick folder being a drive root: <Case>' -ForEach @(
             @{ Case = 'the old letter of a file on the stick'; Location = 'Q:\VirtualBox\Test VM\stick.vmdk'; OnStick = $true }
             @{ Case = 'the stick''s letter now, file missing'; Location = 'E:\VirtualBox\Test VM\new.vmdk'; OnStick = $true }
@@ -4868,7 +4869,7 @@ Describe 'Dry-run parity' {
         @{ Case = 'VirtualBox with HideDataPartition'; Installed = @('VirtualBox'); Change = @{ HideDataPartition = $true }; Setup = {} }
         @{ Case = 'VMware with ProtectBootArea named'; Installed = @('VMware'); Change = @{ ProtectBootArea = $true }; Setup = {} }
         @{ Case = 'VirtualBox with ProtectBootArea named'; Installed = @('VirtualBox'); Change = @{ ProtectBootArea = $false }; Setup = {} }
-        # Where partition 1 starts no longer matters.
+        # Where partition 1 starts does not matter.
         @{ Case = 'VMware with a partition at sector 0'; Installed = @('VMware'); Change = @{}; Setup = {
                 Mock -ModuleName PortableVM Invoke-PvmGetDiskPartition { Get-TestPartition -Change @{ Offset = [uint64]0; Size = [uint64]1000 * 512 }; Get-TestPartition } -ParameterFilter { $Number -eq 3 }
             }
@@ -6052,7 +6053,8 @@ Describe 'An old version of a backup copy that goes by itself' {
 
 Describe 'A PC that is too small for the VM' {
     BeforeAll {
-        # Set up a stick and a PC of $PC MB with $Program, whose VM file says $File MB, with the settings $Change.
+        # Set up a stick and a PC of $PC MB with $Program, whose VM file says $File MB, with the
+        # settings $Change.
         function Initialize-TestSmallPc {
             param([string]$Program, [int64]$PC, [int64]$File = 16384, [hashtable]$Change = @{})
             $script:stick = Initialize-TestStick -Name "small-$Program" -Change $Change

@@ -188,9 +188,8 @@ Describe 'Launcher sources' {
     }
 
     It 'keep the administrator-rights block of the script exactly as phase 9 left it' {
-        # The 12 lines from '# --- Administrator rights', joined with LF. They were as of commit
-        # b19dbff until phase 9 (d239) started the run with administrator rights hidden instead
-        # of minimized, since that run now watches the VM while it runs.
+        # The 12 lines from '# --- Administrator rights', joined with LF. The run with administrator
+        # rights starts hidden, not minimized, because it watches the VM while it runs.
         $adminBlockSha256 = '59675acfdd0516a114604bdea93e2ff18ead8c96791edbc82a9de25447364964'
         $lines = [IO.File]::ReadAllLines($script:launcher)
         $first = [Array]::IndexOf($lines, '# --- Administrator rights -------------------------------------------------------------')
@@ -391,7 +390,8 @@ Describe 'Static guards' {
 
     It 'let the stick-check tool change the stick only through the deploy tool and the safe write of the settings' {
         $ast = Get-SourceAst -Path (Join-Path $script:repoRoot 'tools\Compare-StickDryRun.ps1')
-        # It deletes, copies and renames nothing by itself, and writes files in one function, below its output folder.
+        # It deletes, copies and renames nothing by itself, and writes files in one function, below
+        # its output folder.
         Get-SourceFileChange -Ast $ast | Should -BeNullOrEmpty
         @(Get-SourceFileWrite -Ast $ast | Sort-Object -Unique) | Should -BeExactly @('WriteAllBytes in Save-CompareFile', 'WriteAllLines in Save-CompareFile')
         $commands = @(Get-SourceCommand -Ast $ast)
@@ -440,7 +440,8 @@ Describe 'Static guards' {
         $commands = @(Get-SourceCommand -Ast $ast)
         @($commands | Where-Object { $_.Name -eq 'Write-PvmFile' } | ForEach-Object { $_.Function }) | Should -BeExactly @('Invoke-StickSetup')
         @($commands | Where-Object { $_.Name -eq 'Save-SetupFile' } | ForEach-Object { $_.Function }) | Should -BeExactly @('Invoke-StickSetup')
-        # The one change it makes to a VM file, after an explicit switch: host I/O cache on, through the safe write with copies.
+        # The one change it makes to a VM file, after an explicit switch: host I/O cache on, through
+        # the safe write with copies.
         @($commands | Where-Object { $_.Name -eq 'Save-PvmFileChange' } | ForEach-Object { $_.Function }) | Should -BeExactly @('Set-SetupHostIOCache')
         @($commands | Where-Object { $_.Name -eq 'Set-SetupHostIOCache' } | ForEach-Object { $_.Function }) | Should -BeExactly @('Invoke-StickSetup')
         $forbidden = 'Set-Content', 'Add-Content', 'Out-File', 'New-Item', 'Remove-Item', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Set-Item',
@@ -548,10 +549,8 @@ Describe 'Static guards' {
 
     It 'word every log cause after "because" in the module through Format-PvmBecause' {
         # A new sentence with a cause after "because" needs a change of these counts on purpose.
-        # Get-PvmWriteCause words a cause of Windows through Format-PvmBecause too. The reason for a
-        # descriptor rewrite is no error, and Format-PvmDescriptorReason words it. The guided fix
-        # holds its cause, worded by Format-PvmBecause, in $cause. The VM's size names its reason,
-        # no error, in $Why.
+        # Errors go through Format-PvmBecause, also in Get-PvmWriteCause and the guided fix's $cause.
+        # Format-PvmDescriptorReason and the VM size's $Why word reasons that are no errors.
         $text = [IO.File]::ReadAllText($script:module)
         [regex]::Matches($text, 'because \$').Count | Should -Be 7
         [regex]::Matches($text, 'VM size left as it is, because \$Why\.').Count | Should -Be 1
@@ -654,8 +653,8 @@ Describe 'Example settings' {
 
     It 'has exactly the keys of settings schema 2, those the VM''s files give and the fixed VM size as comments, and not the keys no longer used' {
         $fromVm = 'VirtualBoxVmUuid', 'VirtualBoxDisk', 'VMwareDisk', 'VmCpus', 'VmMemoryGB'
-        # HideDataPartition and ProtectBootArea are no longer used; the schema keeps them so that
-        # files that name them still pass.
+        # HideDataPartition and ProtectBootArea do nothing; the schema keeps them so that a file that
+        # names them passes.
         $unused = @('HideDataPartition', 'ProtectBootArea')
         (@($script:settings.Keys | Sort-Object) -join ', ') | Should -BeExactly (@($script:schema | Where-Object { $fromVm -notcontains $_ -and $unused -notcontains $_ } | Sort-Object) -join ', ')
         $text = [IO.File]::ReadAllText($script:example)
