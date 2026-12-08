@@ -102,8 +102,8 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         $result = Invoke-StickState -RepositoryPath $script:repoRoot -Target $folder
         $result.Lines | Should -Contain '  settings pass the launcher''s checks: yes'
         $result.Lines | Should -Contain '  the stick is the configured one: yes'
-        # Whether the runner's user may open the test disk depends on the runner, so either answer
-        # passes.
+        # The answer comes from the system's test program and depends on the runner, so either
+        # answer passes.
         @($result.Lines | Where-Object { $_ -match '\A  this user may read and write the stick''s disk: (yes, so the next start asks for no password|no, so the next start asks for the administrator password)\z' }).Count | Should -Be 1
         $result.Lines | Should -Contain "  partitions open in the VM's part of the stick: $(if ($Kind -eq 'ext4-vm-mounted') { 'mounted' } else { 'none' })"
         $result.Lines | Should -Contain '  VirtualBox''s VM list for Linux: missing; the first start on Linux makes it'

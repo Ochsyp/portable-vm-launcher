@@ -1048,7 +1048,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         $script:target = Join-Path $TestDrive 'target'
         Remove-Item -LiteralPath $script:target -Recurse -Force -ErrorAction SilentlyContinue
         # A stick in the older layout, without LauncherData: settings and log in Launcher, and the
-        # copies the launcher keeps beside the files it rewrites.
+        # copies the older launcher kept beside the files it rewrote.
         Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSettingsText)
         Write-TestFile -Path (Join-Path $script:target 'Launcher\launcher.log') -Text "old log line`r`n"
         Add-TestDesktop -Root $script:target

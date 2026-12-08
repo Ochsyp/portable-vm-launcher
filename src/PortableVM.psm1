@@ -4897,7 +4897,7 @@ function Get-PvmVboxNetworkNeed {
 
 # Return the stop message when an adapter of the VM in the .vbox $Bytes is bridged to or uses a
 # host-only adapter of the PC (Get-PvmVboxNetworkNeed) that this PC lacks
-# (Invoke-PvmGetNetworkAdapterName; names compare exactly on Linux and in any case on Windows),
+# (Invoke-PvmGetNetworkAdapterName; names compare exactly on Linux and ignoring case on Windows),
 # naming each one, else ''. VirtualBox would refuse the start with VERR_INTERNAL_ERROR and
 # name only the first. When this PC's adapters cannot be read, a start goes on. On Linux,
 # VirtualBox's background service makes its host-only adapters (vboxnet0, vboxnet1, ...) only when

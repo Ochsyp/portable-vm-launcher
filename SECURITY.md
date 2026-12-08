@@ -23,7 +23,7 @@ used on.
   change this, since anyone who can change the script can change `Start VM.cmd` as well.
 - At each start through the launcher, the VM gets only a disk whose MBR signature, size,
   512-byte sectors and Data partition position match the settings, and never the PC's own
-  Windows disk. The README lists the known limits of these checks.
+  Windows disk. The README's "What it does" describes these checks.
 - Raw-disk VMs need the hypervisor to run elevated. Shared folders, drag and drop and shared
   clipboards then act on the host with administrator rights, so keep them off for this VM.
 
