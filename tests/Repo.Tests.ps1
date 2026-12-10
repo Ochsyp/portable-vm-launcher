@@ -643,6 +643,61 @@ Describe 'Static guards' {
     }
 }
 
+Describe 'The checks script' {
+    BeforeAll {
+        # Load Get-PesterProblem from tests\run-checks.ps1 by its syntax tree, so the script itself
+        # does not run.
+        $checks = Get-SourceAst -Path (Join-Path $script:repoRoot 'tests\run-checks.ps1')
+        $definition = $checks.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-PesterProblem'
+            }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+        $script:noResult = 'Pester: the run returned no result*'
+        # Return a Pester result with these counts; every count not given is 0.
+        $script:newResult = {
+            param([hashtable]$Counts)
+            $result = [ordered]@{
+                PassedCount = 0; FailedCount = 0; SkippedCount = 0
+                FailedBlocksCount = 0; FailedContainersCount = 0
+            }
+            foreach ($name in $Counts.Keys) { $result[$name] = $Counts[$name] }
+            [pscustomobject]$result
+        }
+    }
+
+    It 'fails a run that returned no result' {
+        @(Get-PesterProblem -Result $null) | Should -HaveCount 1
+        Get-PesterProblem -Result $null | Should -BeLike $script:noResult
+        Get-PesterProblem -Result ([pscustomobject]@{}) | Should -BeLike $script:noResult
+        Get-PesterProblem -Result @() | Should -BeLike $script:noResult
+    }
+
+    It 'passes a run in which tests passed and none failed' {
+        Get-PesterProblem -Result (& $script:newResult @{ PassedCount = 3 }) | Should -BeNullOrEmpty
+        Get-PesterProblem -Result (& $script:newResult @{ PassedCount = 3; SkippedCount = 1 }) | Should -BeNullOrEmpty
+    }
+
+    It 'fails a run with a failed test, a failed block or container, or no test passed' {
+        Get-PesterProblem -Result (& $script:newResult @{ PassedCount = 3; FailedCount = 1 }) | Should -BeLike '*1 test(s) failed*'
+        Get-PesterProblem -Result (& $script:newResult @{ PassedCount = 3; FailedBlocksCount = 1 }) | Should -BeLike '*FailedBlocks=1*'
+        Get-PesterProblem -Result (& $script:newResult @{ PassedCount = 3; FailedContainersCount = 1 }) | Should -BeLike '*FailedContainers=1*'
+        Get-PesterProblem -Result (& $script:newResult @{}) | Should -BeExactly 'Pester: no test passed.'
+    }
+
+    It 'fails a run with a skipped test only with -FailOnSkip' {
+        $skipped = & $script:newResult @{ PassedCount = 3; SkippedCount = 2 }
+        Get-PesterProblem -Result $skipped -FailOnSkip | Should -BeLike '*2 test(s) skipped*'
+    }
+
+    It 'fails the script on every line Get-PesterProblem returns' {
+        # run-checks.ps1 sets its exit code from what Get-PesterProblem returns.
+        $text = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'tests\run-checks.ps1'))
+        $text | Should -Match '\$problems = @\(Get-PesterProblem -Result \$result -FailOnSkip:\$FailOnSkip\)'
+        $text | Should -Match '(?s)if \(\$problems\.Count -gt 0\) \{\s+\$problems\s+\$failed = \$true'
+    }
+}
+
 Describe 'Example settings' {
     BeforeAll {
         $script:settings = Import-PowerShellDataFile -LiteralPath $script:example

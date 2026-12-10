@@ -71,6 +71,32 @@ function Import-PinnedModule {
     Import-Module -Name $Name -RequiredVersion $Version -Force
 }
 
+# Return one plain line for each reason the Pester run $Result fails, or nothing when it passed.
+# A run that returned no result fails too: then nothing was tested, as when another version of
+# Pester was loaded into the session first. -FailOnSkip also fails it on a skipped test.
+function Get-PesterProblem {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [AllowNull()][object]$Result,
+        [switch]$FailOnSkip
+    )
+    if ($null -eq $Result -or $null -eq $Result.PSObject.Properties['PassedCount']) {
+        'Pester: the run returned no result, so nothing was tested. This happens when another version of Pester was loaded first, by this session or by the analyzer step.'
+        return
+    }
+    # A test file that does not load, or a BeforeAll that throws, fails no single test.
+    if ($Result.FailedBlocksCount + $Result.FailedContainersCount -gt 0) {
+        "Pester: FailedBlocks=$($Result.FailedBlocksCount) FailedContainers=$($Result.FailedContainersCount)"
+    }
+    if ($Result.FailedCount -gt 0) { "Pester: $($Result.FailedCount) test(s) failed." }
+    if ($FailOnSkip -and $Result.SkippedCount -gt 0) {
+        "Pester: $($Result.SkippedCount) test(s) skipped, which -FailOnSkip does not allow."
+    }
+    # A run in which no test passed proves nothing, for example after a -Filter that matched none.
+    if (-not ($Result.PassedCount -gt 0)) { 'Pester: no test passed.' }
+}
+
 $repoRoot = Split-Path $PSScriptRoot -Parent
 # Import-PinnedModule may add a folder to it; the session that ran this script gets it back as it was.
 $previousModulePath = $env:PSModulePath
@@ -110,20 +136,12 @@ try {
         $env:PVM_TEST = '1'
         try { $result = Invoke-Pester @pesterArguments }
         finally { $env:PVM_TEST = $previousTestFlag }
-        Write-Output "Pester: Passed=$($result.PassedCount) Failed=$($result.FailedCount) Skipped=$($result.SkippedCount) NotRun=$($result.NotRunCount)"
-        # A test file that does not load, or a BeforeAll that throws, fails no single test.
-        $broken = $result.FailedBlocksCount + $result.FailedContainersCount
-        if ($broken -gt 0) {
-            Write-Output "Pester: FailedBlocks=$($result.FailedBlocksCount) FailedContainers=$($result.FailedContainersCount)"
+        if ($null -ne $result -and $null -ne $result.PSObject.Properties['PassedCount']) {
+            Write-Output "Pester: Passed=$($result.PassedCount) Failed=$($result.FailedCount) Skipped=$($result.SkippedCount) NotRun=$($result.NotRunCount)"
         }
-        if ($result.FailedCount -gt 0 -or $broken -gt 0) { $failed = $true }
-        if ($FailOnSkip -and $result.SkippedCount -gt 0) {
-            Write-Output "Pester: $($result.SkippedCount) test(s) skipped, which -FailOnSkip does not allow."
-            $failed = $true
-        }
-        # A run in which no test passed proves nothing, for example after a -Filter that matched none.
-        if ($result.PassedCount -eq 0) {
-            Write-Output 'Pester: no test passed.'
+        $problems = @(Get-PesterProblem -Result $result -FailOnSkip:$FailOnSkip)
+        if ($problems.Count -gt 0) {
+            $problems
             $failed = $true
         }
     }
