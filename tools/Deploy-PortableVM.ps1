@@ -2,15 +2,15 @@
 #                  DEPLOY PORTABLE VM
 # -------------------------------------------------------
 #
-# Copies the launcher from this clone to a stick. -Target is the folder on the stick's Data
-# partition that holds the Launcher and LauncherData folders, for example X:\. Run it in Windows
-# PowerShell 5.1:
+# Copies the launcher from this clone, or from an unpacked release zip, to a stick; "the clone"
+# below means either. -Target is the folder on the stick's Data partition that holds the
+# Launcher and LauncherData folders, for example X:\. Run it in Windows PowerShell 5.1:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\
 # The launcher's code lives in Launcher, which each deploy replaces as a whole; the settings, the
 # log and the launcher's backups live in LauncherData, which a deploy leaves alone. A deploy needs
 # a LauncherData\settings.psd1 that passes the clone's settings checks. Without a Launcher folder
-# it installs the launcher. Otherwise it builds Launcher.new from src\ with a VERSION from git
-# describe and a SHA256SUMS of the code, and checks every copy against the clone; then
+# it installs the launcher. Otherwise it builds Launcher.new from src\ with a VERSION
+# (Get-DeployVersion) and a SHA256SUMS of the code, and checks every copy against the clone; then
 # Launcher.previous becomes Launcher.previous.remove, Launcher becomes Launcher.previous,
 # Launcher.new becomes Launcher, the old launcher .cmd files at -Target move into Launcher.previous
 # and "Start VM.cmd" takes their place. Once the new launcher is checked again,
@@ -81,12 +81,26 @@ $RemovalFolderName = 'Launcher.previous.remove'
 $OwnCopyVersionPattern = '\A[0-9A-Za-z][0-9A-Za-z._+-]{0,127}\n\z'
 $OwnCopySumPattern = '\A([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]*\.(?:ps1|psm1))\z'
 
-# Return the version of the clone at $RepositoryPath as git describe gives it: the nearest tag,
-# else the commit, with -dirty for uncommitted changes; 'unknown' when git cannot tell.
+# Return the version of the clone or unpacked release at $RepositoryPath. A clone, which has
+# .git, gets it from git describe: the nearest tag, else the commit, with -dirty for uncommitted
+# changes. An unpacked release has no .git: it gets 'v' and the one line of its VERSION file.
+# 'unknown' when neither can tell.
 function Get-DeployVersion {
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter(Mandatory)][string]$RepositoryPath)
+    if (-not (Test-Path -LiteralPath (Join-Path $RepositoryPath '.git'))) {
+        try {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $RepositoryPath 'VERSION')))
+            $line = $text -replace '\r?\n\z', ''
+            # The form a deploy's VERSION file allows, with room for the 'v'.
+            if ($line -cmatch '\A[0-9A-Za-z][0-9A-Za-z._+-]{0,126}\z') { return "v$line" }
+            Write-Verbose 'VERSION is not one line with a version.'
+        } catch {
+            Write-Verbose "VERSION cannot be read: $($_.Exception.Message)"
+        }
+        return 'unknown'
+    }
     $output = @()
     $exitCode = 1
     # git's stderr would stop the script under $ErrorActionPreference Stop.

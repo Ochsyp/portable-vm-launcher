@@ -6,8 +6,8 @@ A Windows launcher for a VM that lives on a USB stick and boots that stick as it
 the stick into a Windows PC that has VMware Workstation or VirtualBox, double-click
 `Start VM.cmd`, and the launcher starts the VM in whichever of the two is installed.
 
-> **Status:** in a hardening redesign, before release 1.0.0. [CHANGELOG.md](CHANGELOG.md) lists
-> every change. Follow the rules under [Known limits](#known-limits).
+> [CHANGELOG.md](CHANGELOG.md) lists what each release changed; [Get it](#get-it) says where the
+> releases are. Follow the rules under [Known limits](#known-limits).
 
 ## What it does
 
@@ -273,7 +273,7 @@ still does. The deploy itself runs on Windows only.
   "Authenticate" window with Cancel and Authenticate. It gives your user access to the stick's
   whole disk until the stick is unplugged or ejected, or the PC restarts; nothing is installed on
   the PC.
-- The read-only check runs on Linux too, from a clone of this repository and without the
+- The read-only check runs on Linux too, from the clone (see [Get it](#get-it)) and without the
   password. `-Target` is the stick folder; here it is the folder where the Data part is mounted,
   for a stick folder at the Data part's root:
 
@@ -286,10 +286,32 @@ still does. The deploy itself runs on Windows only.
   also says whether your user may use the stick's disk already, so that the next start asks for
   no password, and which partitions in the VM's part of the stick are open.
 
+## Get it
+
+Download the zip of the newest release, and the `SHA256SUMS` beside it, from the
+[releases page](https://github.com/Ochsyp/portable-vm-launcher/releases). Check that the zip's
+hash is the one in `SHA256SUMS`, then unblock the zip and unpack it:
+
+```text
+Get-FileHash -Algorithm SHA256 .\portable-vm-launcher-X.Y.Z.zip
+Unblock-File .\portable-vm-launcher-X.Y.Z.zip
+```
+
+Without the unblock, Windows' Extract All marks every unpacked file as downloaded, and the tools
+below, which run with `-ExecutionPolicy RemoteSigned`, refuse to start. With the GitHub CLI,
+`gh attestation verify <zip> --repo Ochsyp/portable-vm-launcher` also shows that GitHub Actions
+built the zip from this repository.
+
+A clone of this repository works the same way, and also holds the tests and the stick checks of
+a pull request. The tools run from the top of either folder, which this README calls the clone.
+
+Take the release's zip, not GitHub's "Download ZIP" of a branch: that one holds the `VERSION` of
+the last release, so a deploy from it would name that version for newer code.
+
 ## Settings
 
-`tools\New-StickSettings.ps1` writes `LauncherData\settings.psd1` for a stick, run from a clone
-of this repository with the stick plugged in and `X:\` as the folder that holds, or is to hold,
+`tools\New-StickSettings.ps1` writes `LauncherData\settings.psd1` for a stick, run from the clone
+with the stick plugged in and `X:\` as the folder that holds, or is to hold,
 `Launcher` and `LauncherData`:
 
 ```text
@@ -335,7 +357,7 @@ launcher from before request r9 refuses the size settings, and one from before p
 
 ## Install or update
 
-`tools\Deploy-PortableVM.ps1` copies the launcher from a clone of this repository to a stick.
+`tools\Deploy-PortableVM.ps1` copies the launcher from the clone to a stick.
 `-Target` is the stick folder, here `X:\`, the root of the stick's Data partition:
 
 ```text
@@ -397,7 +419,7 @@ the new launcher is in place by then.
 To go back, rename `Launcher` to any other name, rename `Launcher.previous` to `Launcher`, and
 move the old `.cmd` from it back to the stick folder. After a migration, `Launcher.previous`
 still holds the old settings file, so the old launcher finds it; `Start VM.cmd` can stay. Going
-back reaches one version. For an older one, check out that commit in the clone and deploy it.
+back reaches one version. For an older one, deploy an older release, or that commit of a clone.
 
 ## Public interface
 
@@ -434,10 +456,11 @@ What a stick, a script or a user may rely on between versions:
 ## Arm, verify, watch
 
 While no VM runs, both disk files point at no disk: their raw-disk extents name the device
-`\\.\PortableVM-disarmed`, which does not exist ("disarmed"). A VM started from VMware's or
-VirtualBox's own window, or with another disk in the stick's place, then finds no disk and
-writes nowhere. Only a start through the launcher points the disk file of the program it starts
-at the stick ("armed"), right after reading the stick's identity once more.
+`\\.\PortableVM-disarmed`, or `/dev/PortableVM-disarmed` after a run on Linux, which does not
+exist ("disarmed"). A VM started from VMware's or VirtualBox's own window, or with another disk
+in the stick's place, then finds no disk and writes nowhere. Only a start through the launcher
+points the disk file of the program it starts at the stick ("armed"), right after reading the
+stick's identity once more.
 
 After the start, the launcher checks that the VM runs: within 60 s, VMware must run a
 `vmware-vmx` process for the VM's `.vmx`, or VirtualBox a VM process for its UUID. If not, it
@@ -467,7 +490,7 @@ The next start through the launcher sets it right.
 ## Check the stick
 
 To see how the stick stands at any time, without changing anything and without administrator
-rights, run the read-only check from a clone of this repository:
+rights, run the read-only check from the clone:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\

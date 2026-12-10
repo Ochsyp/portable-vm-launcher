@@ -23,3 +23,8 @@
 /.shellcheckrc export-ignore
 /CONTRIBUTING.md export-ignore
 # standard:end gitattributes
+# The repository's own: files that only a clone's checks use stay out of the release zip too.
+/PSScriptAnalyzerSettings.psd1 export-ignore
+/docs/stick-tests.md export-ignore
+/tools/Compare-StickDryRun.ps1 export-ignore
+/tools/Find-PrivateData.ps1 export-ignore

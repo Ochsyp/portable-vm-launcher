@@ -1,0 +1,87 @@
+#!/bin/bash
+# The release-check hook of the repository standard, which release-build runs on the release zip
+# from the top of the repository:
+#   ci/release-check --archive FILE --version X.Y.Z
+# The zip must hold what a user needs to deploy and run the launcher, with VERSION equal to the
+# release's version, and none of the files that only a clone's checks use: the tests, the CI and
+# the standard's files, the analyzer settings, tools\Find-PrivateData.ps1 (it reads the hooks'
+# denylists), and docs/stick-tests.md with tools\Compare-StickDryRun.ps1, the stick checks of a
+# pull request, which need a clone. .gitattributes keeps those out with export-ignore; this check
+# fails the build if one comes back. Exit 0; 1 on a problem; 64 usage.
+set -euo pipefail
+# A failure inside $( ) ends this script too.
+shopt -s inherit_errexit
+
+archive='' version=''
+while (( $# )); do
+    case $1 in
+        --archive) archive=${2:-}; shift 2 || break ;;
+        --version) version=${2:-}; shift 2 || break ;;
+        *) echo "ci/release-check: unknown argument $1" >&2; exit 64 ;;
+    esac
+done
+if [[ -z $archive || -z $version ]]; then
+    echo "usage: ci/release-check --archive FILE --version X.Y.Z" >&2
+    exit 64
+fi
+
+name=$(.github/standard/bin/conf --get NAME .github/standard.conf)
+manifest=$(.github/standard/bin/conf --get RELEASE_MANIFEST .github/standard.conf)
+prefix=$name-$version/
+problems=0
+fail() {
+    echo "ci/release-check: $1" >&2
+    problems=$((problems + 1))
+}
+
+# The members, without the folder entries and without the prefix.
+if ! members=$(unzip -Z1 "$archive" | tr -d '\r'); then
+    echo "ci/release-check: cannot list $archive" >&2
+    exit 1
+fi
+files=() outside=()
+while IFS= read -r member; do
+    [[ -n $member && $member != */ ]] || continue
+    if [[ $member != "$prefix"* ]]; then
+        outside+=("$member")
+        continue
+    fi
+    files+=("${member#"$prefix"}")
+done <<< "$members"
+# A zip of another version has no member in the folder; one line says so.
+if (( ${#files[@]} == 0 )); then
+    echo "ci/release-check: no file of $archive is in the folder $prefix" >&2
+    exit 1
+fi
+for member in "${outside[@]}"; do fail "$member is outside the folder $prefix"; done
+
+required=(
+    "$manifest" CHANGELOG.md LICENSE README.md SECURITY.md VERSION
+    'Start VM.cmd' 'Start VM.desktop' examples/settings.example.psd1
+    src/PortableVM.psm1 src/Start-PortableVM.ps1
+    tools/Deploy-PortableVM.ps1 tools/Get-StickInventory.ps1
+    tools/New-StickSettings.ps1 tools/Test-StickState.ps1
+)
+for file in "${required[@]}"; do
+    found=0
+    for have in "${files[@]}"; do [[ $have != "$file" ]] || { found=1; break; }; done
+    (( found )) || fail "the zip lacks $file"
+done
+
+for file in "${files[@]}"; do
+    case $file in
+        .* | */.* | tests/* | ci/* | docs/stick-tests.md | CONTRIBUTING.md | \
+            PSScriptAnalyzerSettings.psd1 | tools/Compare-StickDryRun.ps1 | \
+            tools/Find-PrivateData.ps1)
+            fail "the zip holds $file, which only a clone's checks use" ;;
+    esac
+done
+
+held=$(unzip -p "$archive" "${prefix}VERSION" | tr -d '\r') || held=''
+[[ $held == "$version" ]] || fail "VERSION in the zip is not $version"
+
+if (( problems )); then
+    echo "ci/release-check: $problems problem(s) in $archive" >&2
+    exit 1
+fi
+echo "ci/release-check: $archive holds the ${#required[@]} files a user needs and no checks' file"
