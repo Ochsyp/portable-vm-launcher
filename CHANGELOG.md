@@ -7,6 +7,12 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Changed
+
+- README, CONTRIBUTING and SECURITY say each fact once: SECURITY points to the README for
+  what a deploy deletes and to CONTRIBUTING for the history scan, and the README no longer
+  repeats that Data is blanked in both programs.
+
 ### Fixed
 
 - `tools\Test-StickState.ps1` and `tools\New-StickSettings.ps1` run from the release zip. In
@@ -18,12 +24,6 @@ Each version is the GitHub release `vX.Y.Z`.
   (`ci/release-check`), and a test does the same with the files the zip would hold, so a tool
   that needs a file the zip leaves out fails the checks. The README marks the two tools that only
   a clone holds and links CONTRIBUTING on GitHub, since the zip leaves it out.
-
-### Changed
-
-- README, CONTRIBUTING and SECURITY say each fact once: SECURITY points to the README for
-  what a deploy deletes and to CONTRIBUTING for the history scan, and the README no longer
-  repeats that Data is blanked in both programs.
 
 ## [1.0.0] - 2026-12-11
 
