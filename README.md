@@ -77,8 +77,8 @@ Before every start the launcher:
 - logs every run, from the request for administrator rights to its exit code, with the time each
   step took (see [Log](#log)).
 
-Both programs get the stick with the Data partition blanked, because Windows keeps using that
-partition while the VM runs, and VMware takes every volume it gives the guest away from Windows.
+The Data partition is blanked in both because Windows keeps using it while the VM runs, and
+VMware takes every volume it gives the guest away from Windows.
 
 Messages and the dialog title name the VM and the guest system as `VmDisplayName` and
 `GuestName` in the settings say; without them they say "the VM" and "the guest". Before the
@@ -321,8 +321,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSetti
 It reads the stick's identity as the launcher checks it. It finds the one `.vmx`, `.vbox` and
 `VirtualBox.xml` below that folder; `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome` name
 them when there are more. It writes the file only when there is none and only when each VM file
-attaches one raw disk on the stick, and never replaces one. It needs no administrator rights and
-prints key names, never values.
+attaches one raw disk on the stick. It needs no administrator rights and prints key names, never
+values.
 
 - With `-Compare` it writes nothing on the stick. It names the keys that differ from the settings
   there, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. On
