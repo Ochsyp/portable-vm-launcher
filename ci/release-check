@@ -105,7 +105,10 @@ if ! command -v pwsh > /dev/null; then
 else
     unpacked=$(mktemp -d)
     trap 'rm -rf "$unpacked"' EXIT
-    unzip -q "$archive" -d "$unpacked"
+    if ! unzip -q "$archive" -d "$unpacked"; then
+        echo "ci/release-check: cannot unpack $archive" >&2
+        exit 1
+    fi
     top=$unpacked/${prefix%/}
     # pwsh on Windows needs a Windows path; Git Bash has cygpath.
     if command -v cygpath > /dev/null; then top=$(cygpath -m "$top"); fi
@@ -118,10 +121,12 @@ else
         -WhatIf
     out=$(run_pwsh -Command "Import-Module -Name '$top/src/PortableVM.psm1' -ErrorAction Stop; 'loaded'") || true
     [[ ${out##*$'\n'} == loaded ]] || fail "src/PortableVM.psm1 does not load from the zip: $(tail -n 3 <<< "$out")"
-    out=$(run_pwsh -Command "Get-ChildItem -LiteralPath '$top' -Recurse -File -Include *.ps1, *.psm1, *.psd1 | ForEach-Object {
-        \$errors = \$null; \$null = [Management.Automation.Language.Parser]::ParseFile(\$_.FullName, [ref]\$null, [ref]\$errors)
-        if (\$errors) { 'parse errors in ' + \$_.Name } }; 'parsed'") || true
-    [[ $out == parsed ]] || fail "PowerShell files in the zip do not parse: $(tail -n 3 <<< "$out")"
+    # Each file with parse errors is named; else 'parsed' and how many files, so none found fails.
+    out=$(run_pwsh -Command "\$files = @(Get-ChildItem -LiteralPath '$top' -Recurse -File -Include *.ps1, *.psm1, *.psd1)
+        \$bad = @(\$files | Where-Object { \$errors = \$null
+                \$null = [Management.Automation.Language.Parser]::ParseFile(\$_.FullName, [ref]\$null, [ref]\$errors); \$errors })
+        if (\$bad) { \$bad | ForEach-Object { 'parse errors in ' + \$_.Name } } else { 'parsed ' + \$files.Count }") || true
+    [[ $out =~ ^parsed\ [1-9][0-9]*$ ]] || fail "PowerShell files in the zip do not parse: $(tail -n 3 <<< "$out")"
 fi
 
 if (( problems )); then
