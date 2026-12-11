@@ -184,11 +184,15 @@ or deletes a published one.
 ## Release contract
 
 A release `vX.Y.Z` holds the standard's generic archive, `portable-vm-launcher-X.Y.Z.zip`, and
-`SHA256SUMS`. The archive is the tree at the tag in a folder `portable-vm-launcher-X.Y.Z/`,
-without the development files that `.gitattributes` marks `export-ignore` (`.github/`,
-`.githooks/`, `ci/`, `tests/`, `CONTRIBUTING.md` and the editor and git files), with the release
-manifest `portable-vm-launcher-release.json` (name, version, tag and commit) added. It holds the
-launcher (`src/`, `Start VM.cmd`), the tools, the example settings and the documents. A stick
-gets the launcher through `tools\Deploy-PortableVM.ps1` from a clone at the release's tag; the
-README's "Install or update" says how. The first release is 1.0.0, after the release audit; until
-then `VERSION` ends in `-dev` and nothing is released.
+`SHA256SUMS`. The archive is the tree at the tag in a folder `portable-vm-launcher-X.Y.Z/`, with
+the release manifest `portable-vm-launcher-release.json` (name, version, tag and commit) added.
+It leaves out what `.gitattributes` marks `export-ignore`: the standard's development files
+(`.github/`, `.githooks/`, `ci/`, `tests/`, `CONTRIBUTING.md` and the editor and git files) and
+this repository's own, which work only in a clone (`PSScriptAnalyzerSettings.psd1`,
+`docs/stick-tests.md`, `tools\Compare-StickDryRun.ps1` and `tools\Find-PrivateData.ps1`). It
+holds the launcher (`src/`, `Start VM.cmd`, `Start VM.desktop`), the other tools, the example
+settings and the documents. `ci/release-check` fails the build when the zip lacks one of those,
+holds a file that works only in a clone, or has a `VERSION` other than the release's.
+
+A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`,
+as a deploy from a clone at the tag writes the tag. The first release is 1.0.0.

@@ -1658,7 +1658,7 @@ Describe 'Rename-DeployItem' -Tag 'WindowsOnly' {
 }
 
 Describe 'Get-DeployVersion' -Tag 'WindowsOnly' {
-    It 'calls a folder that is no git clone version unknown' {
+    It 'calls a folder with neither .git nor VERSION version unknown' {
         $folder = Join-Path $TestDrive 'not-a-clone'
         $null = New-Item -ItemType Directory -Path $folder -Force
         Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'unknown'
@@ -1666,6 +1666,35 @@ Describe 'Get-DeployVersion' -Tag 'WindowsOnly' {
 
     It 'reads the version of this clone' {
         Get-DeployVersion -RepositoryPath $script:repoRoot | Should -Not -BeExactly 'unknown'
+    }
+
+    It 'reads the VERSION file of an unpacked release, which has no .git' {
+        $folder = Join-Path $TestDrive 'release'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $file = Join-Path $folder 'VERSION'
+        [IO.File]::WriteAllText($file, "1.0.0`n")
+        Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'v1.0.0'
+        [IO.File]::WriteAllText($file, "1.0.0`r`n")
+        Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'v1.0.0'
+        [IO.File]::WriteAllText($file, '1.0.0')
+        Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'v1.0.0'
+    }
+
+    It 'calls a VERSION file that is not one line with a version unknown' {
+        $folder = Join-Path $TestDrive 'odd-release'
+        $null = New-Item -ItemType Directory -Path $folder -Force
+        $file = Join-Path $folder 'VERSION'
+        foreach ($text in "1.0.0`n2.0.0`n", '', "`n", ' 1.0.0', "1.0.0 beta`n") {
+            [IO.File]::WriteAllText($file, $text)
+            Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'unknown' -Because "VERSION holds '$text'"
+        }
+    }
+
+    It 'asks only git in a folder with .git, so the VERSION of a clone at a later commit does not name it' {
+        $folder = Join-Path $TestDrive 'broken-clone'
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder '.git') -Force
+        [IO.File]::WriteAllText((Join-Path $folder 'VERSION'), "1.0.0`n")
+        Get-DeployVersion -RepositoryPath $folder | Should -BeExactly 'unknown'
     }
 }
 
