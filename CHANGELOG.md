@@ -7,6 +7,8 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-11
+
 ### Changed
 
 - README, CONTRIBUTING and SECURITY say each fact once: SECURITY points to the README for
@@ -197,5 +199,6 @@ redesign. Where an entry names a README section, that section has the rule in fu
 - A second launcher writing the log no longer fails, and a log error no longer hides the message
   box.
 
-[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Ochsyp/portable-vm-launcher/releases/tag/v1.0.0
