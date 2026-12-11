@@ -2,9 +2,12 @@
 
 All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). There are no releases yet.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-11
 
 The first release. "Before" below means the launcher that sticks ran before this repository's
 redesign. Where an entry names a README section, that section has the rule in full.
@@ -176,4 +179,5 @@ redesign. Where an entry names a README section, that section has the rule in fu
 - A second launcher writing the log no longer fails, and a log error no longer hides the message
   box.
 
-[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/commits/main
+[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Ochsyp/portable-vm-launcher/releases/tag/v1.0.0
