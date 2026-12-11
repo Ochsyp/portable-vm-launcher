@@ -135,7 +135,7 @@ BeforeAll {
 Describe 'Tracked files' {
     It 'include the launcher and its tools, so the other checks have something to check' {
         foreach ($path in 'src/Start-PortableVM.ps1', 'src/PortableVM.psm1', 'tools/Deploy-PortableVM.ps1',
-            'tools/Get-StickInventory.ps1', 'tools/Compare-StickDryRun.ps1', 'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'examples/settings.example.psd1', 'tests/Settings.Tests.ps1') {
+            'tools/Get-StickInventory.ps1', 'tools/Compare-StickDryRun.ps1', 'tools/StickTools.ps1', 'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'examples/settings.example.psd1', 'tests/Settings.Tests.ps1') {
             $script:tracked | Should -Contain $path
         }
     }
@@ -159,6 +159,111 @@ Describe 'Tracked files' {
             if (@($bytes | Where-Object { $_ -gt 0x7F }).Count -gt 0) { $path }
         }
         $notAscii | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The release zip' {
+    BeforeAll {
+        # The files git archive puts in the release zip: each tracked file that is not marked
+        # export-ignore, itself or by a folder above it. They are copied from the working tree into
+        # a folder with no .git and no clone above it, as a user unpacks the zip.
+        $script:zipTree = Join-Path $TestDrive 'zip'
+        $paths = foreach ($file in $script:tracked) {
+            $parts = $file -split '/'
+            for ($i = 1; $i -lt $parts.Count; $i++) { ($parts[0..($i - 1)] -join '/') + '/' }
+            $file
+        }
+        $ignored = @(& git -C $script:repoRoot -c core.quotePath=false check-attr export-ignore -- @($paths | Sort-Object -Unique) |
+                Where-Object { $_ -match ': export-ignore: set$' } | ForEach-Object { $_ -replace ': export-ignore: set$', '' })
+        $script:shipped = @($script:tracked | Where-Object {
+                $file = $_
+                -not ($ignored | Where-Object { $file -eq $_ -or ($_.EndsWith('/') -and $file.StartsWith($_)) })
+            })
+        foreach ($file in $script:shipped) {
+            $destination = Join-Path $script:zipTree $file
+            $null = New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force
+            Copy-Item -LiteralPath (Join-Path $script:repoRoot $file) -Destination $destination
+        }
+        # This test's own PowerShell runs each tool, as a user on this system would.
+        $script:engine = (Get-Process -Id $PID).Path
+        $script:missing = Join-Path $TestDrive 'no such folder'
+
+        # Run the tool $Tool from the zip's folder with $Arguments; return its exit code and lines.
+        function Invoke-ZipTool {
+            param([string]$Tool, [string[]]$Arguments)
+            $policy = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { @('-ExecutionPolicy', 'Bypass') } else { @() }
+            $lines = @(& $script:engine -NoLogo -NoProfile -NonInteractive @policy -File (Join-Path $script:zipTree $Tool) @Arguments 2>&1 | ForEach-Object { "$_" })
+            [pscustomobject]@{ ExitCode = $LASTEXITCODE; Lines = $lines }
+        }
+    }
+
+    It 'hold the launcher, the user tools and the shared stick tools, and none of the clone-only tools' {
+        foreach ($path in 'src/Start-PortableVM.ps1', 'src/PortableVM.psm1', 'tools/Deploy-PortableVM.ps1', 'tools/Get-StickInventory.ps1',
+            'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'tools/StickTools.ps1', 'Start VM.cmd', 'Start VM.desktop', 'VERSION') {
+            $script:shipped | Should -Contain $path
+        }
+        foreach ($path in 'tools/Compare-StickDryRun.ps1', 'tools/Find-PrivateData.ps1', 'tests/Repo.Tests.ps1', 'CONTRIBUTING.md') {
+            $script:shipped | Should -Not -Contain $path
+        }
+    }
+
+    It 'let each shipped script load only files that the zip holds' {
+        $sources = @($script:shipped | Where-Object { $_ -match '\.(ps1|psm1)$' })
+        $sources | Should -Not -BeNullOrEmpty
+        $misses = foreach ($source in $sources) {
+            $ast = Get-SourceAst -Path (Join-Path $script:zipTree $source)
+            $folder = Split-Path (Join-Path $script:zipTree $source) -Parent
+            # Join-Path with a script's own folder (its $PSScriptRoot, or $Here in the launcher) or
+            # the clone's top folder ($RepositoryPath) and a fixed name.
+            $joins = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Join-Path' -and
+                    $args[0].CommandElements.Count -eq 3 -and $args[0].CommandElements[1] -is [System.Management.Automation.Language.VariableExpressionAst] -and
+                    $args[0].CommandElements[2] -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)
+            foreach ($join in $joins) {
+                $base = $join.CommandElements[1].VariablePath.UserPath
+                $name = $join.CommandElements[2].Value
+                $root = switch ($base) { 'PSScriptRoot' { $folder } 'Here' { $folder } 'RepositoryPath' { $script:zipTree } default { $null } }
+                # The deploy looks for .git to tell a clone from an unpacked zip.
+                if ($null -eq $root -or $name -eq '.git') { continue }
+                if (-not (Test-Path -LiteralPath (Join-Path $root ($name -replace '\\', '/')))) { "$source line $($join.Extent.StartLineNumber): $name" }
+            }
+        }
+        @($misses) | Should -BeNullOrEmpty
+    }
+
+    It 'let the stick tools find each Compare helper and constant they use in their own file or the shared one' {
+        $sharedAst = Get-SourceAst -Path (Join-Path $script:zipTree 'tools/StickTools.ps1')
+        $misses = foreach ($tool in 'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'tools/StickTools.ps1') {
+            $ast = Get-SourceAst -Path (Join-Path $script:zipTree $tool)
+            $defined = foreach ($scope in $ast, $sharedAst) {
+                $scope.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name }
+                $scope.FindAll({ $args[0] -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $args[0].Left -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | ForEach-Object { '$' + $_.Left.VariablePath.UserPath }
+                $scope.FindAll({ $args[0] -is [System.Management.Automation.Language.ParameterAst] }, $true) | ForEach-Object { '$' + $_.Name.VariablePath.UserPath }
+            }
+            $used = @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '-Compare' }) +
+            @($ast.FindAll({ $args[0] -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) | ForEach-Object { '$' + $_.VariablePath.UserPath } | Where-Object { $_ -cmatch '^\$Compare' })
+            $used | Sort-Object -Unique | Where-Object { $defined -notcontains $_ } | ForEach-Object { "$tool uses $_" }
+        }
+        @($misses) | Should -BeNullOrEmpty
+    }
+
+    It 'let the user tools run from the zip past loading: <Tool>' -ForEach @(
+        @{ Tool = 'tools/Test-StickState.ps1'; Extra = @(); Code = 2; Last = 'RESULT: FAILED - the -Target folder does not exist' }
+        @{ Tool = 'tools/New-StickSettings.ps1'; Extra = @('-Compare'); Code = 2; Last = 'RESULT: FAILED - the -Target folder does not exist' }
+        @{ Tool = 'tools/Deploy-PortableVM.ps1'; Extra = @('-WhatIf'); Code = 1
+            Last = 'Deploy-PortableVM: The -Target folder does not exist. Give the folder on the stick that holds the Launcher and LauncherData folders.' }
+    ) {
+        # A folder that does not exist: each tool loads its files, then stops before it reads a disk.
+        $result = Invoke-ZipTool -Tool $Tool -Arguments (@('-Target', $script:missing) + $Extra)
+        ($result.Lines -join "`n") | Should -Not -Match 'is not recognized'
+        $result.Lines[-1] | Should -BeExactly $Last -Because ($result.Lines -join "`n")
+        $result.ExitCode | Should -Be $Code
+    }
+
+    It 'let the launcher''s module load from the zip' {
+        $module = Join-Path $script:zipTree 'src/PortableVM.psm1'
+        $lines = @(& $script:engine -NoLogo -NoProfile -NonInteractive -Command "Import-Module -Name '$module' -ErrorAction Stop; 'loaded'" 2>&1 | ForEach-Object { "$_" })
+        $lines[-1] | Should -BeExactly 'loaded' -Because ($lines -join "`n")
     }
 }
 
@@ -427,10 +532,28 @@ Describe 'Static guards' {
         'Invoke-CompareCheck', 'Invoke-CompareDeploy', 'Invoke-CompareLauncher', 'Invoke-CompareElevated', 'Write-CompareHypervisor', 'Undo-CompareHypervisor'
         $commands = @(Get-SourceCommand -Ast $ast)
         $commands | Where-Object { $forbidden -contains $_.Name } | ForEach-Object { "$($_.Name) at line $($_.Line)" } | Should -BeNullOrEmpty
-        # It runs no program, and dot-sources only the stick-check tool for its read-only helpers.
+        # It runs no program, and dot-sources only the shared stick tools, which the zip ships too.
         @($commands | Where-Object { $_.Operator -eq 'Ampersand' }) | Should -BeNullOrEmpty
         @($commands | Where-Object { $_.Operator -eq 'Dot' } | ForEach-Object { $_.Function }) | Should -BeExactly @('')
-        [IO.File]::ReadAllText($path) | Should -Match ([regex]::Escape(". (Join-Path `$PSScriptRoot 'Compare-StickDryRun.ps1')"))
+        [IO.File]::ReadAllText($path) | Should -Match ([regex]::Escape(". (Join-Path `$PSScriptRoot 'StickTools.ps1')"))
+    }
+
+    It 'keep the shared stick tools read-only, without parameters, and running nothing by themselves' {
+        $path = Join-Path $script:repoRoot 'tools\StickTools.ps1'
+        $ast = Get-SourceAst -Path $path
+        Get-SourceFileChange -Ast $ast | Should -BeNullOrEmpty
+        Get-SourceFileWrite -Ast $ast | Should -BeNullOrEmpty
+        # Its param block only carries the analyzer's notes; a parameter would reset a tool's own.
+        @($ast.ParamBlock.Parameters) | Should -BeNullOrEmpty
+        # At the top only assignments and function definitions, so dot-sourcing it runs nothing.
+        @($ast.EndBlock.Statements | Where-Object { $_ -isnot [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $_ -isnot [System.Management.Automation.Language.FunctionDefinitionAst] } | ForEach-Object { $_.Extent.Text }) | Should -BeNullOrEmpty
+        $forbidden = 'Set-Content', 'Add-Content', 'Out-File', 'New-Item', 'Remove-Item', 'Move-Item', 'Copy-Item', 'Rename-Item', 'Set-Item',
+        'Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'Clear-Content', 'Clear-Item', 'Start-Process', 'Invoke-Expression',
+        'Export-Csv', 'Export-Clixml', 'Tee-Object', 'Start-Transcript', 'Set-Acl', 'Write-PvmFile', 'Write-PvmLog', 'Save-PvmFileChange'
+        $commands = @(Get-SourceCommand -Ast $ast)
+        $commands | Where-Object { $forbidden -contains $_.Name } | ForEach-Object { "$($_.Name) at line $($_.Line)" } | Should -BeNullOrEmpty
+        @($commands | Where-Object { $_.Operator -eq 'Ampersand' -or $_.Operator -eq 'Dot' }) | Should -BeNullOrEmpty
     }
 
     It 'let the setup tool write on the stick only its new settings file and, when asked, host I/O cache in the .vbox, through the safe write, and elsewhere only its copy on the PC' {
@@ -449,9 +572,11 @@ Describe 'Static guards' {
         'Export-Csv', 'Export-Clixml', 'Tee-Object', 'Start-Transcript', 'Set-Acl', 'Invoke-PortableVM', 'Invoke-PvmLaunch',
         'Set-PvmDiskDescriptor', 'Invoke-PvmNative', 'Invoke-PvmStartProcess', 'Invoke-StickCompare', 'Invoke-CompareCheck', 'Invoke-CompareDeploy'
         $commands | Where-Object { $forbidden -contains $_.Name } | ForEach-Object { "$($_.Name) at line $($_.Line)" } | Should -BeNullOrEmpty
-        # It runs no program, and dot-sources only the stick-check tool for its stick search.
+        # It runs no program, and dot-sources only the shared stick tools, which the zip ships too.
         @($commands | Where-Object { $_.Operator -eq 'Ampersand' }) | Should -BeNullOrEmpty
         @($commands | Where-Object { $_.Operator -eq 'Dot' } | ForEach-Object { $_.Function }) | Should -BeExactly @('')
+        $text = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'tools\New-StickSettings.ps1'))
+        $text | Should -Match ([regex]::Escape(". (Join-Path `$PSScriptRoot 'StickTools.ps1')"))
     }
 
     It 'catch the ways a source could change or write a file past the safe write: <Code>' -ForEach @(

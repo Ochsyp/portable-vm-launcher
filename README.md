@@ -438,12 +438,13 @@ What a stick, a script or a user may rely on between versions:
   when the request was declined (the log says so), and 1 when another run held the lock.
   `tools\Deploy-PortableVM.ps1` returns 0 when done, 1 when it refused or failed;
   `tools\Get-StickInventory.ps1` 0 after its report, 2 when it cannot run;
-  `tools\Compare-StickDryRun.ps1` 0 when the check passed, 1 when it refused or failed;
+  `tools\Compare-StickDryRun.ps1` (in a clone) 0 when the check passed, 1 when it refused or
+  failed;
   `tools\Test-StickState.ps1` 0 when nothing needs attention, 1 when something does, 2 when it
   cannot run;
   `tools\New-StickSettings.ps1` 0 when it wrote the settings or they are the same, 1 when they
   differ or it wrote nothing, 2 when it cannot run;
-  `tools\Find-PrivateData.ps1` 0 when clean, 1 on a finding, 2 when it cannot run.
+  `tools\Find-PrivateData.ps1` (in a clone) 0 when clean, 1 on a finding, 2 when it cannot run.
 - The settings are `LauncherData\settings.psd1` in schema 2; `examples\settings.example.psd1`
   lists every key with its default.
 - `Launcher` holds code only, which each deploy replaces; `LauncherData` holds what the launcher
@@ -531,9 +532,10 @@ These rules and limits hold for the current version:
 ## Development
 
 The launcher's code is in `src`, the tools in `tools`, the tests in `tests`, the example
-settings in `examples` and the CI stages in `ci`. [CONTRIBUTING.md](CONTRIBUTING.md) says how a
-change is made and checked: the workflow, the git hooks, the checks to run and the tests on the
-stick. [SECURITY.md](SECURITY.md) gives the trust model.
+settings in `examples` and the CI stages in `ci`.
+[CONTRIBUTING.md](https://github.com/Ochsyp/portable-vm-launcher/blob/main/CONTRIBUTING.md)
+says how a change is made and checked: the workflow, the git hooks, the checks to run and the
+tests on the stick. [SECURITY.md](SECURITY.md) gives the trust model.
 
 ## Licence
 

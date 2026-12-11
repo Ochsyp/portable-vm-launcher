@@ -28,11 +28,8 @@
 param([string]$Target)
 
 $ErrorActionPreference = 'Stop'
-# The stick-check tool's line kinds and stick search are shared; dot-sourcing it sets its own
-# parameters to their defaults, so this script's are kept aside.
-$stateTarget = $Target
-. (Join-Path $PSScriptRoot 'Compare-StickDryRun.ps1')
-$Target = $stateTarget
+# The line kinds and the stick search, shared with the other stick tools.
+. (Join-Path $PSScriptRoot 'StickTools.ps1')
 
 # Print the line $Text and keep it for the result.
 function Add-StateLine {

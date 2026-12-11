@@ -41,13 +41,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# The stick-check tool's stick search and stops are shared; dot-sourcing it sets its own
-# parameters to their defaults, so this script's are kept aside.
-$setupParameters = @{
-    Target = $Target; Compare = $Compare; VMwareVmx = $VMwareVmx; VirtualBoxVbox = $VirtualBoxVbox; VirtualBoxHome = $VirtualBoxHome; OutputRoot = $OutputRoot
-    TurnOnHostIOCache = $TurnOnHostIOCache
-}
-. (Join-Path $PSScriptRoot 'Compare-StickDryRun.ps1')
+# The stick search and the stops, shared with the other stick tools.
+. (Join-Path $PSScriptRoot 'StickTools.ps1')
 
 # Print the line $Text and keep it for the result.
 function Add-SetupLine {
@@ -410,10 +405,8 @@ function Invoke-StickSetup {
 
 # Run only when started as a script, not when a test dot-sources this file for its functions.
 if ($MyInvocation.InvocationName -ne '.') {
-    $Target = $setupParameters.Target
     if ($Target -and (Test-Path -LiteralPath $Target -PathType Container)) { $Target = Convert-Path -LiteralPath $Target }
-    $result = Invoke-StickSetup -RepositoryPath (Split-Path $PSScriptRoot -Parent) -Target $Target -Compare:$setupParameters.Compare -VMwareVmx $setupParameters.VMwareVmx `
-        -VirtualBoxVbox $setupParameters.VirtualBoxVbox -VirtualBoxHome $setupParameters.VirtualBoxHome -OutputRoot $setupParameters.OutputRoot `
-        -TurnOnHostIOCache:$setupParameters.TurnOnHostIOCache
+    $result = Invoke-StickSetup -RepositoryPath (Split-Path $PSScriptRoot -Parent) -Target $Target -Compare:$Compare -VMwareVmx $VMwareVmx `
+        -VirtualBoxVbox $VirtualBoxVbox -VirtualBoxHome $VirtualBoxHome -OutputRoot $OutputRoot -TurnOnHostIOCache:$TurnOnHostIOCache
     exit $result.ExitCode
 }

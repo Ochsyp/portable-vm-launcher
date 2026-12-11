@@ -192,7 +192,11 @@ this repository's own, which work only in a clone (`PSScriptAnalyzerSettings.psd
 `docs/stick-tests.md`, `tools\Compare-StickDryRun.ps1` and `tools\Find-PrivateData.ps1`). It
 holds the launcher (`src/`, `Start VM.cmd`, `Start VM.desktop`), the other tools, the example
 settings and the documents. `ci/release-check` fails the build when the zip lacks one of those,
-holds a file that works only in a clone, or has a `VERSION` other than the release's.
+holds a file that works only in a clone, or has a `VERSION` other than the release's. It also
+unpacks the zip into an empty folder and runs the tools there in pwsh: each must load its files
+and stop at a `-Target` folder that does not exist. A user tool may load only files the zip
+holds; what the stick tools share is in `tools\StickTools.ps1`. `tests\Repo.Tests.ps1` runs the
+same calls on the files the zip would hold, in each pull request.
 
 A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`,
 as a deploy from a clone at the tag writes the tag. The first release was 1.0.0.

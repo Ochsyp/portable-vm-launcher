@@ -951,7 +951,7 @@ Describe 'A VirtualBox start on Linux' {
     }
 
     It 'keeps every kind of line that the stick-check tool knows, whatever the user''s name is' {
-        . ([scriptblock]::Create(([Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'tools\Compare-StickDryRun.ps1'), [ref]$null, [ref]$null).Find(
+        . ([scriptblock]::Create(([Management.Automation.Language.Parser]::ParseFile((Join-Path $script:repoRoot 'tools\StickTools.ps1'), [ref]$null, [ref]$null).Find(
                         { $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] -and $args[0].Name -eq 'Get-CompareKind' }, $true)).Extent.Text))
         InModuleScope PortableVM { $script:PvmLogPlace = @() }
         $lines = '----- Start VM (dry run) -----', '----- End (dry run): exit code 0 -----', '----- End: exit code 0 -----', 'stick.vmdk: pointed away from the stick', 'Using VirtualBox', 'The VM has ended, after 5 min',
