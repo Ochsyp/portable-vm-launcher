@@ -195,4 +195,4 @@ settings and the documents. `ci/release-check` fails the build when the zip lack
 holds a file that works only in a clone, or has a `VERSION` other than the release's.
 
 A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`,
-as a deploy from a clone at the tag writes the tag. The first release is 1.0.0.
+as a deploy from a clone at the tag writes the tag. The first release was 1.0.0.

@@ -7,6 +7,12 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Changed
+
+- README, CONTRIBUTING and SECURITY say each fact once: SECURITY points to the README for
+  what a deploy deletes and to CONTRIBUTING for the history scan, and the README no longer
+  repeats that Data is blanked in both programs.
+
 ## [1.0.0] - 2026-12-11
 
 The first release. "Before" below means the launcher that sticks ran before this repository's

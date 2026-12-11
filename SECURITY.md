@@ -11,15 +11,15 @@ then **Report a vulnerability**. Do not open a public issue.
 <!-- standard:end reporting -->
 
 Never paste a real `settings.psd1`, `launcher.log`, `launcher-*.log`, `.vmx`, `.vbox` or
-`VirtualBox.xml` into issues, pull requests or commits: they identify one stick and the PCs it was
-used on.
+`VirtualBox.xml` into issues or pull requests: they identify one stick and the PCs it was used
+on.
 
 ## Trust model
 
 - The stick must be trusted and under your physical control. The launcher runs from it as
   administrator, so whoever can write to the stick decides what runs as administrator on each
   PC it is plugged into. The launcher checks no signature or hash of its own files; only a check
-  stored on each PC could, and one may follow after version 1.0.0. The execution policy does not
+  stored on each PC could, and a later version may add one. The execution policy does not
   change this, since anyone who can change the script can change `Start VM.cmd` as well.
 - At each start through the launcher, the VM gets only a disk whose MBR signature, size,
   512-byte sectors and Data partition position match the settings, and never the PC's own
@@ -29,8 +29,7 @@ used on.
 
 ## Known exposure
 
-- Write access to the stick, which the trust model describes, is accepted as an exposure: the
-  stick stays under the owner's control.
+- Write access to the stick, which the trust model describes, is accepted as an exposure.
 - Any program on the PC, under any account, can create or hold the launcher's lock
   (`Global\PortableVM-Launcher`) and so keep it from starting the VM; it cannot make the launcher
   start anything.
@@ -63,22 +62,20 @@ Workstation, VirtualBox and its `VBoxManage`, and Windows' own commands.
   folder below `%LOCALAPPDATA%\PortableVM\stick-checks`, on the PC and outside the repository.
 - The stick's identifying values (its disk signature and sizes, the VMs' UUIDs and names) are in
   the maintainer's denylist, which the hooks read.
-  `tools\Find-PrivateData.ps1 -History` looks for the real settings' values and the denylists'
-  terms in git's index and the whole history.
+  CONTRIBUTING's "Checks" says how to look for them in git's whole history.
 
 ## What the tests guard
 
-- The tests mock every read of the PC, and `tests\Repo.Tests.ps1` checks that
-  no source calls a Storage command other than a read, or a CIM or WMI method, that the
-  inventory tool calls nothing that writes, that the module writes files only through its safe
-  write, the log aside, and deletes only the copies that write makes, and that the deploy tool
-  writes files only through that safe write. The deploy tool deletes one thing: the earlier
-  launcher copy that the new `Launcher.previous` replaces, and only when every file in it is what
-  a deploy wrote. It never touches `LauncherData`, the VM files or any other folder. The
-  stick-check tool, `tools\Compare-StickDryRun.ps1`, changes the stick only through the deploy
-  tool and, with `-AlsoVirtualBox`, the safe write of the settings, and writes its own files only
-  below its output folder on the PC. The read-only check, `tools\Test-StickState.ps1`, writes,
-  moves, deletes and starts nothing, which `tests\Repo.Tests.ps1` checks too.
+- The tests mock every read of the PC, and `tests\Repo.Tests.ps1` checks that no source calls a
+  Storage command other than a read, or a CIM or WMI method, that the inventory tool calls nothing
+  that writes, that the module writes files only through its safe write, the log aside, and deletes
+  only the copies that write makes, and that the deploy tool writes files only through that safe
+  write. The deploy tool deletes only the earlier launcher copy that the README's "Install or
+  update" describes. The stick-check tool, `tools\Compare-StickDryRun.ps1`, changes the stick only
+  through the deploy tool and, with `-AlsoVirtualBox`, the safe write of the settings, and writes
+  its own files only below its output folder on the PC. The read-only check,
+  `tools\Test-StickState.ps1`, writes, moves, deletes and starts nothing, which
+  `tests\Repo.Tests.ps1` checks too.
 
 <!-- standard:begin automated-checks -->
 ## Automated checks
