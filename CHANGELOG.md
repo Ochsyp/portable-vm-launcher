@@ -13,6 +13,18 @@ Each version is the GitHub release `vX.Y.Z`.
   what a deploy deletes and to CONTRIBUTING for the history scan, and the README no longer
   repeats that Data is blanked in both programs.
 
+### Fixed
+
+- `tools\Test-StickState.ps1` and `tools\New-StickSettings.ps1` run from the release zip. In
+  1.0.0 they stopped at once with "is not recognized", since they loaded
+  `tools\Compare-StickDryRun.ps1`, which only a clone holds. Their shared read-only helpers are
+  now in `tools\StickTools.ps1`, which the zip holds. A clone, the launcher and the deploy were
+  not affected.
+- The release build now unpacks the zip into an empty folder and runs the tools from it
+  (`ci/release-check`), and a test does the same with the files the zip would hold, so a tool
+  that needs a file the zip leaves out fails the checks. The README marks the two tools that only
+  a clone holds and links CONTRIBUTING on GitHub, since the zip leaves it out.
+
 ## [1.0.0] - 2026-12-11
 
 The first release. "Before" below means the launcher that sticks ran before this repository's

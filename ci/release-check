@@ -7,7 +7,12 @@
 # the standard's files, the analyzer settings, tools\Find-PrivateData.ps1 (it reads the hooks'
 # denylists), and docs/stick-tests.md with tools\Compare-StickDryRun.ps1, the stick checks of a
 # pull request, which need a clone. .gitattributes keeps those out with export-ignore; this check
-# fails the build if one comes back. Exit 0; 1 on a problem; 64 usage.
+# fails the build if one comes back.
+# Then it unpacks the zip into an empty folder, with no clone around it, and runs the tools there
+# in PowerShell 7 (pwsh) as a user would: each must load its files and stop at a -Target folder
+# that does not exist, before it reads a disk; the launcher's module must load, and every
+# PowerShell file must parse. PVM_TEST=1 makes any read of the PC throw instead. Without pwsh the
+# check fails. Exit 0; 1 on a problem; 64 usage.
 set -euo pipefail
 # A failure inside $( ) ends this script too.
 shopt -s inherit_errexit
@@ -60,7 +65,7 @@ required=(
     'Start VM.cmd' 'Start VM.desktop' examples/settings.example.psd1
     src/PortableVM.psm1 src/Start-PortableVM.ps1
     tools/Deploy-PortableVM.ps1 tools/Get-StickInventory.ps1
-    tools/New-StickSettings.ps1 tools/Test-StickState.ps1
+    tools/New-StickSettings.ps1 tools/StickTools.ps1 tools/Test-StickState.ps1
 )
 for file in "${required[@]}"; do
     found=0
@@ -80,8 +85,52 @@ done
 held=$(unzip -p "$archive" "${prefix}VERSION" | tr -d '\r') || held=''
 [[ $held == "$version" ]] || fail "VERSION in the zip is not $version"
 
+# Run pwsh with the arguments given, without colours; print its output without carriage returns.
+# Its exit code is pwsh's.
+run_pwsh() {
+    NO_COLOR=1 PVM_TEST=1 pwsh -NoLogo -NoProfile -NonInteractive "$@" 2>&1 | tr -d '\r'
+}
+# Run the tool $1 from the unpacked zip with -Target $missing and the arguments after $3; it must
+# end with exit code $2 and the line $3.
+check_tool() {
+    local tool=$1 code=$2 last=$3 out got=0
+    shift 3
+    out=$(run_pwsh -File "$top/$tool" -Target "$missing" "$@") || got=$?
+    if [[ $got != "$code" || ${out##*$'\n'} != "$last" ]]; then
+        fail "$tool does not run from the zip (exit $got): $(tail -n 3 <<< "$out")"
+    fi
+}
+if ! command -v pwsh > /dev/null; then
+    fail "pwsh is missing, so the tools in the zip cannot be run"
+else
+    unpacked=$(mktemp -d)
+    trap 'rm -rf "$unpacked"' EXIT
+    if ! unzip -q "$archive" -d "$unpacked"; then
+        echo "ci/release-check: cannot unpack $archive" >&2
+        exit 1
+    fi
+    top=$unpacked/${prefix%/}
+    # pwsh on Windows needs a Windows path; Git Bash has cygpath.
+    if command -v cygpath > /dev/null; then top=$(cygpath -m "$top"); fi
+    missing="$top/no such folder"
+    stop='RESULT: FAILED - the -Target folder does not exist'
+    check_tool tools/Test-StickState.ps1 2 "$stop"
+    check_tool tools/New-StickSettings.ps1 2 "$stop" -Compare
+    check_tool tools/Deploy-PortableVM.ps1 1 \
+        'Deploy-PortableVM: The -Target folder does not exist. Give the folder on the stick that holds the Launcher and LauncherData folders.' \
+        -WhatIf
+    out=$(run_pwsh -Command "Import-Module -Name '$top/src/PortableVM.psm1' -ErrorAction Stop; 'loaded'") || true
+    [[ ${out##*$'\n'} == loaded ]] || fail "src/PortableVM.psm1 does not load from the zip: $(tail -n 3 <<< "$out")"
+    # Each file with parse errors is named; else 'parsed' and how many files, so none found fails.
+    out=$(run_pwsh -Command "\$files = @(Get-ChildItem -LiteralPath '$top' -Recurse -File -Include *.ps1, *.psm1, *.psd1)
+        \$bad = @(\$files | Where-Object { \$errors = \$null
+                \$null = [Management.Automation.Language.Parser]::ParseFile(\$_.FullName, [ref]\$null, [ref]\$errors); \$errors })
+        if (\$bad) { \$bad | ForEach-Object { 'parse errors in ' + \$_.Name } } else { 'parsed ' + \$files.Count }") || true
+    [[ $out =~ ^parsed\ [1-9][0-9]*$ ]] || fail "PowerShell files in the zip do not parse: $(tail -n 3 <<< "$out")"
+fi
+
 if (( problems )); then
     echo "ci/release-check: $problems problem(s) in $archive" >&2
     exit 1
 fi
-echo "ci/release-check: $archive holds the ${#required[@]} files a user needs and no checks' file"
+echo "ci/release-check: $archive holds the ${#required[@]} files a user needs and no checks' file, and its tools run"
