@@ -134,6 +134,8 @@ When a private repository goes public, it does so in this order:
 
 ## Checks
 
+Run these from the top of a clone before every push:
+
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-checks.ps1
 pwsh -NoProfile -File .\tests\run-checks.ps1
@@ -141,30 +143,36 @@ sh .githooks/privacy-scan --tracked
 sh .github/standard/bin/standard-check --local
 ```
 
-`tests\run-checks.ps1` runs PSScriptAnalyzer and the Pester tests with the versions that
-`.github/standard/bin/install-tools` pins. In PowerShell 7 on Windows it uses the pinned modules
-that are installed for Windows PowerShell, so one install serves both. When a pinned module is
-installed nowhere, it stops and prints the one `Install-Module` line that installs it for the
-current user. Locally a test may skip, as one does while a VM runs on the PC; CI runs every test
-and fails on a skipped one (`-FailOnSkip`). In Git Bash, `bats .github/standard/tests/FILE.bats`
-runs a suite of the standard, one file at a time.
+- `tests\run-checks.ps1` runs PSScriptAnalyzer and the Pester tests with the versions that
+  `.github/standard/bin/install-tools` pins.
+- In PowerShell 7 on Windows it uses the pinned modules that are installed for Windows PowerShell,
+  so one install serves both.
+- When a pinned module is installed nowhere, it stops and prints the one `Install-Module` line
+  that installs it for the current user.
+- Locally a test may skip, as one does while a VM runs on the PC. CI runs every test and fails on a
+  skipped one (`-FailOnSkip`).
+- `bats .github/standard/tests/FILE.bats` runs a suite of the standard, one file at a time; on
+  Windows in Git Bash.
 
-CI runs the standard's checks and three stages of this repository: `lint` (`ci/lint.ps1`, the
-analyzer, Windows PowerShell 5.1 on Windows), `test` (`ci/test.ps1`, every test in Windows
-PowerShell 5.1 and in PowerShell 7 on Windows) and `system` (`ci/system`, the tests that are not
-tagged `WindowsOnly`, in PowerShell 7 on Linux). Tests tagged `DesktopOnly` or `CoreOnly` hold the
-cases of one edition of PowerShell; each edition leaves out the other's.
+CI runs the standard's checks and three stages of this repository:
 
-Two kinds of test reach past the mocks that [Test data](#test-data) describes:
-- Tests tagged `LoopDisk` use test disks made from image files and run only in `ci/system`. It
-  makes the disks with `sudo` for `losetup`, `mount` and `umount` and nothing else, and the tests
-  refuse to run outside GitHub Actions.
-- Tests tagged `LinuxOnly` read the running Linux, so they run only on Linux; in CI that is
-  `ci/system`.
+| Stage | Script | What it runs |
+|---|---|---|
+| `lint` | `ci/lint.ps1` | the analyzer, in Windows PowerShell 5.1 on Windows |
+| `test` | `ci/test.ps1` | every test, in Windows PowerShell 5.1 and in PowerShell 7 on Windows |
+| `system` | `ci/system` | the tests not tagged `WindowsOnly`, in PowerShell 7 on Linux |
+
+Some tags limit where a test runs:
+
+- `DesktopOnly` and `CoreOnly` hold the cases of one edition of PowerShell; each edition leaves
+  out the other's.
+- `LoopDisk` tests reach past the mocks with test disks made from image files. They run only in
+  `ci/system`, which makes the disks with `sudo` for `losetup`, `mount` and `umount` and nothing
+  else. The tests refuse to run outside GitHub Actions.
+- `LinuxOnly` tests read the running Linux, so they run only on Linux; in CI that is `ci/system`.
 
 `tools\Find-PrivateData.ps1 -History` looks for the values of the real settings file and the
-denylists in git's index and the whole history. Run it by hand now and then, and before a
-release:
+denylists in git's index and the whole history. Run it by hand now and then, and before a release:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Find-PrivateData.ps1 -History
@@ -172,32 +180,39 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Find-PrivateDa
 
 ## Test data
 
-Never commit a real `settings.psd1`, `launcher.log` or `launcher-*.log`, `.vmx`, `.vbox`,
-`VirtualBox.xml` or descriptor, a `LauncherData` folder or anything from one, or any value read
-from a real disk or VM, and keep copies of a stick's files outside the repository; a copy of a
-stick's `LauncherData\settings.psd1` in the clone is gitignored and only feeds
-`tools\Find-PrivateData.ps1`. Examples and fixtures use made-up values. The config enables the
-`base`, `disk` and `vm` packs, with no exemption and no accepted finding: synthetic values use the
-ranges the packs exempt (`5ca1ab1e` at the start of a UUID, `example-`, `*.invalid`, `192.0.2.x`,
-`Synthetic` disk names), and a private-looking value in a test is built from fragments at run
-time. Code, docs and messages use
-neutral names ("the VM", "the guest"), never the name of a real VM or guest system: real names
-belong only in `VmDisplayName` and `GuestName` in the stick's settings. A value with no
-recognisable shape, such as a disk signature or such a name, belongs in the maintainer's
-denylist too (Guard rails), never in a file of the repository.
+Never commit any of these; keep copies of a stick's files outside the repository:
 
-The Pester tests build the stick's files in TestDrive and mock the module's `Invoke-Pvm*`
-adapters. `tests\run-checks.ps1` sets `PVM_TEST=1`, so an adapter that a test did not mock
-throws instead of reading the PC.
+- a real `settings.psd1`, `launcher.log` or `launcher-*.log`;
+- a real `.vmx`, `.vbox`, `VirtualBox.xml` or descriptor;
+- a `LauncherData` folder or anything from one;
+- any value read from a real disk or VM.
+
+A copy of a stick's `LauncherData\settings.psd1` in the clone is gitignored and only feeds
+`tools\Find-PrivateData.ps1`.
+
+Examples and fixtures use made-up values. The config turns on the `base`, `disk` and `vm` packs,
+with no exemption and no accepted finding. So:
+
+- synthetic values use the ranges the packs exempt: `5ca1ab1e` at the start of a UUID, `example-`,
+  `*.invalid`, `192.0.2.x` and `Synthetic` disk names;
+- a private-looking value in a test is built from fragments at run time;
+- code, docs and messages use neutral names ("the VM", "the guest"), never the name of a real VM
+  or guest system. Real names belong only in `VmDisplayName` and `GuestName` in the stick's
+  settings;
+- a value with no recognisable shape, such as a disk signature or such a name, belongs in the
+  maintainer's denylist too (Guard rails), never in a file of the repository.
+
+The Pester tests build the stick's files in TestDrive and mock the module's `Invoke-Pvm*` adapters.
+`tests\run-checks.ps1` sets `PVM_TEST=1`, so an adapter that a test did not mock throws instead of
+reading the PC.
 
 ## Tests on the stick
 
 A pull request that changes the launcher is checked on the stick before it is merged. Behaviour
 that needs a real raw disk is tried on scratch VMs and a VHDX test disk first, and on the stick
 only after that. The first part of each stick check is `tools\Compare-StickDryRun.ps1`, which
-deploys the clone between two dry runs and compares them.
-[docs/stick-tests.md](docs/stick-tests.md) describes the order, the rules and how to read the
-result.
+deploys the clone between two dry runs and compares them. [docs/stick-tests.md](docs/stick-tests.md)
+gives the order, the rules and how to read the result.
 
 <!-- standard:begin releasing -->
 ## Releasing
@@ -251,21 +266,29 @@ or deletes a published one.
 
 ## Release contract
 
-A release `vX.Y.Z` holds the standard's generic archive, `portable-vm-launcher-X.Y.Z.zip`, and
-`SHA256SUMS`. The archive is the tree at the tag in a folder `portable-vm-launcher-X.Y.Z/`, with
-the release manifest `portable-vm-launcher-release.json` (name, version, tag and commit) added.
-It leaves out what `.gitattributes` marks `export-ignore`: the standard's development files
-(`.github/`, `.githooks/`, `ci/`, `tests/`, `CONTRIBUTING.md`, `docs/writing.md` and the editor
-and git files) and this repository's own, which work only in a clone
-(`PSScriptAnalyzerSettings.psd1`, `docs/stick-tests.md`, `tools\Compare-StickDryRun.ps1` and
-`tools\Find-PrivateData.ps1`). It
-holds the launcher (`src/`, `Start VM.cmd`, `Start VM.desktop`), the other tools, the example
-settings and the documents. `ci/release-check` fails the build when the zip lacks one of those,
-holds a file that works only in a clone, or has a `VERSION` other than the release's. It also
-unpacks the zip into an empty folder and runs the tools there in pwsh: each must load its files
-and stop at a `-Target` folder that does not exist. A user tool may load only files the zip
-holds; what the stick tools share is in `tools\StickTools.ps1`. `tests\Repo.Tests.ps1` runs the
-same calls on the files the zip would hold, in each pull request.
+A release `vX.Y.Z` holds `SHA256SUMS` and the standard's generic archive,
+`portable-vm-launcher-X.Y.Z.zip`. The archive is the tree at the tag in a folder
+`portable-vm-launcher-X.Y.Z/`, with the release manifest `portable-vm-launcher-release.json` added:
+name, version, tag and commit.
 
-A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`,
-as a deploy from a clone at the tag writes the tag. The first release was 1.0.0.
+| The zip | Files |
+|---|---|
+| holds | the launcher (`src/`, `Start VM.cmd`, `Start VM.desktop`), the other tools, the example settings and the documents |
+| leaves out, as the standard's development files | `.github/`, `.githooks/`, `ci/`, `tests/`, `CONTRIBUTING.md`, `docs/writing.md`, and the editor and git files |
+| leaves out, as this repository's clone-only files | `PSScriptAnalyzerSettings.psd1`, `docs/stick-tests.md`, `tools\Compare-StickDryRun.ps1` and `tools\Find-PrivateData.ps1` |
+
+`.gitattributes` marks the left-out files `export-ignore`. `ci/release-check` fails the build when
+the zip:
+
+- lacks one of the files it must hold;
+- holds a file that works only in a clone;
+- has a `VERSION` other than the release's;
+- holds a tool that does not run from it.
+
+For the last point it unpacks the zip into an empty folder and runs the tools there in pwsh. Each
+must load its files and stop at a `-Target` folder that does not exist. A user tool may load only
+files the zip holds; what the stick tools share is in `tools\StickTools.ps1`. `tests\Repo.Tests.ps1`
+runs the same calls on the files the zip would hold, in each pull request.
+
+A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`, as
+a deploy from a clone at the tag writes the tag.

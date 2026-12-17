@@ -1,541 +1,284 @@
 # portable-vm-launcher
 
+A launcher for a virtual machine (VM) that lives on a USB stick and boots that stick as its disk.
+You plug the stick into a PC with VMware Workstation or VirtualBox and double-click `Start VM.cmd`.
+
 [![CI](https://github.com/Ochsyp/portable-vm-launcher/actions/workflows/ci.yml/badge.svg)](https://github.com/Ochsyp/portable-vm-launcher/actions/workflows/ci.yml)
 
-A Windows launcher for a VM that lives on a USB stick and boots that stick as its disk. Plug
-the stick into a Windows PC that has VMware Workstation or VirtualBox, double-click
-`Start VM.cmd`, and the launcher starts the VM in whichever of the two is installed.
+The launcher checks that the disk really is your stick, points the VM's disk file at it and starts
+the VM. It refuses to start when anything is unsafe, and says why in plain words. It runs on
+Windows, and with VirtualBox on Linux too.
 
-> [CHANGELOG.md](CHANGELOG.md) lists what each release changed; [Get it](#get-it) says where the
-> releases are. Follow the rules under [Known limits](#known-limits).
+## Safety rules
 
-## What it does
+Keep these rules every time. Breaking one can damage the guest's file system on the stick.
 
-Before every start the launcher:
+- **Start and resume the VM only through the launcher,** never from the VMware or VirtualBox window
+  or library. Once the VM has run through the launcher in a program, that program's disk file
+  names no disk between runs, so such a start finds none.
+- **Never boot the stick another way while the VM is suspended or saved.** The resume would write
+  the VM's old view of the disk over what changed in between. Resume the VM through the launcher
+  and shut the guest down first.
+- **Never pull the stick while the VM runs.** Shut the guest down from inside first.
+- **VirtualBox: keep "Use Host I/O Cache" on** for the controller that holds the stick's disk.
+  With it off, VirtualBox takes every volume of the stick away from the PC, the Data partition
+  included. A VirtualBox start stops when it is off.
+- **Keep the guest's own hibernation off.** A guest that hibernated with more memory may not wake
+  with less.
+- **Inside the guest, a partition editor or a boot-loader install to the whole disk changes the
+  real stick.** Keep a copy of the boot area first: the part from the start of the disk to the
+  first partition. The launcher does not copy it, and you need a disk imaging tool for it; see
+  [Boot area](docs/how-it-works.md#boot-area).
+- **Keep shared folders, drag and drop and a shared clipboard off** for this VM. The hypervisor
+  runs with administrator rights, so these would act on the PC with them.
 
-- asks for administrator rights, which a VM needs to use a physical disk;
-- checks `LauncherData\settings.psd1` before it reads anything on the PC, without running
-  anything in it, and names every setting that is wrong in one message;
-- finds the stick's disk number on this PC and checks that it is the configured stick: MBR
-  disk signature, size, 512-byte sectors and the position of the Data partition it runs from.
-  Otherwise nothing starts;
-- refuses the PC's own Windows disk;
-- reads which raw-disk descriptor (`.vmdk`) the VM uses from its own `.vmx` or `.vbox`, and
-  the VM's UUID from the `.vbox`; settings that name them too must agree, and a VM file that
-  attaches no raw disk, more than one, or one outside the stick folder stops the start;
-- reads the stick's identity once more, right before it points the descriptor at the stick, and
-  stops if the drive or the disk changed meanwhile;
-- points that descriptor at the disk number, changing only its extent lines and `createType`,
-  and stops at a descriptor it does not understand or whose extent names a file, also through
-  a long path such as `\\?\C:\...`; a missing VMware descriptor is created where the `.vmx`
-  names it, with the adapter type of its controller;
-- before a VirtualBox start, checks the stick's disk in the `.vbox`: host I/O cache on for its
-  controller and no bandwidth group, or VirtualBox takes the stick's volumes away from Windows;
-- before a start in either program, checks that Windows has mounted no partition in the VM's part
-  of the stick, before Data, since the guest could not write to it while Windows uses it;
-- gives the guest the same view of the stick in VMware and in VirtualBox: the Data partition
-  reads as zeros and the guest's writes there are dropped; the rest of the VM's part, the stick's
-  boot area included, is the guest's to read and write (see [Boot area](#boot-area));
-- sizes the VM to the PC in the program it starts (`VmSizing = 'Auto'`, the default): all but one
-  core or two threads, 2 to `VmMaxCpus` (8) CPUs, and half the PC's memory while leaving the PC at
-  least 6 GB, 4 to `VmMaxMemoryGB` (16) GB. It writes the `.vmx` or the `.vbox` only when the size
-  differs, with copies as for any rewrite, and logs `VM size: <before> -> <after>`, or
-  `VM size OK`. It leaves the size while the VM has a saved state, while VMware Workstation is open
-  or when the PC's numbers cannot be read, and says why. `VmSizing = 'Off'` leaves the VM's file
-  alone; `'Fixed'` sets `VmCpus` and `VmMemoryGB` on every PC. Keep the guest's own hibernation
-  off: a guest that hibernated with more memory may not wake with less;
-- stops before a start rewrites a VM file or asks about a saved state, when the PC would keep
-  less than 2 GB of its memory with the VM running, whatever sized the VM, and says why. A saved
-  state that is too large for the PC stays as it is, to be resumed on a PC with more memory. When
-  the PC's or the VM's memory cannot be read, a start on Windows goes on;
-- fixes the stick's drive letter in the VirtualBox files. When the stick folder lies below a
-  drive's root, it fixes every quoted path below the stick folder, whatever its letter. When the
-  stick folder is a drive's root, it fixes only the paths on the stick's old letter, so that a
-  path on another drive never moves;
-- checks every VM file it would change before it changes the first one, and writes each so that
-  a crash or a pulled stick leaves the old or the new version, never a mix;
-- refuses to start the VM in one hypervisor while it runs in the other, or while the other
-  holds a saved or suspended state; when both hold one, it stops, says which one is newer, and
-  leaves it to you to discard the other in its own program;
-- runs `vmware.exe` or `VBoxManage.exe` only when it is signed by its maker: VMware, Inc. or
-  Broadcom Inc. for VMware Workstation, Oracle America, Inc. or Oracle Corporation for
-  VirtualBox, since it runs them with administrator rights;
-- asks VirtualBox what the VM is doing: a VM that VirtualBox is still saving, stopping or
-  snapshotting, one it reports as stuck or lists as inaccessible, and a VirtualBox call that
-  fails each stop the start with what to do. It waits up to 30 seconds only for VirtualBox's
-  background service of your own Windows session;
-- refuses to start the VM in VMware unless its `.vmx` has `suspend.disabled = "TRUE"` and
-  `uuid.action = "keep"`, and says which line to add;
-- asks before it resumes a saved state: any VirtualBox save, or a VMware suspend from before
-  `suspend.disabled` was set, which VMware still resumes. No is the default answer, and
-  `SavedStatePolicy = 'Refuse'` in the settings makes the launcher stop instead;
-- stops when it cannot tell whether the VM is saved, because its `.vmx` or `.vbox` is missing or
-  cannot be read, the `.vmx` lacks `config.version` or sets a safety key twice, or the `.vbox` is
-  no valid XML;
-- runs once at a time on a PC: while a start or a dry run is in progress, another one stops and
-  says so, a second double-click before it asks for administrator rights;
-- logs every run, from the request for administrator rights to its exit code, with the time each
-  step took (see [Log](#log)).
+## What you need
 
-The Data partition is blanked in both because Windows keeps using it while the VM runs, and
-VMware takes every volume it gives the guest away from Windows.
+| | Windows | Linux |
+|---|---|---|
+| System | Windows 10 or 11 with Windows PowerShell 5.1 | A Debian-based Linux |
+| Hypervisor | VMware Workstation or VirtualBox 7 | VirtualBox 7 |
+| Set up and update | Yes | No: the settings tool and the deploy run on Windows only |
+| Rights | Administrator rights on the PC | The administrator password, once per plug-in |
+| Other | — | See [On Linux](#on-linux) |
 
-Messages and the dialog title name the VM and the guest system as `VmDisplayName` and
-`GuestName` in the settings say; without them they say "the VM" and "the guest". Before the
-launcher rewrites a VM file, it keeps two copies of it below `LauncherData\backups`: the first
-version, which it never replaces, and the version before the latest rewrite, with `.previous`
-in its name, which the next rewrite replaces; a rewrite that fails puts back the copy it
-replaced. A copy of a raw-disk descriptor names a disarmed device there, so opening it by
-mistake reaches no disk.
+You need the hypervisor on each PC where you use the stick. The stick needs:
 
-A rewrite goes to `<file>.pvm-tmp` beside the file first. It is forced onto the stick and read
-back, and only then takes the file's place. The replaced version stays as `<file>.pvm-old` until
-the new one reads back from there. Then it is removed, with up to three tries a second apart.
-Bytes the launcher does not mean to change stay as they were, a byte order mark too.
+- an MBR partition table and 512-byte sectors;
+- the VM's partitions first, then an NTFS partition called the Data partition, which holds the
+  launcher and the VM's files;
+- the VM in both VMware and VirtualBox: the settings need its `.vmx` and its `.vbox`, and a start
+  stops when either is missing. In each, its disk file is a raw-disk descriptor (`.vmdk`) on
+  the stick;
+- for VMware, the lines `suspend.disabled = "TRUE"` and `uuid.action = "keep"` in the VM's `.vmx`;
+- for VirtualBox, host I/O cache on, as the safety rules say.
 
-A crash or a pulled stick can leave one of these two beside the file. So can a new version that
-does not read back, or an old one that cannot be removed; then the start stops before the VM
-starts. An old one, of a file or of a copy of it, may go by itself after the three tries, as when
-the program that held it lets go. That stops nothing when the file or copy holds exactly what was
-written; the log has a note.
-
-The next start, in either hypervisor, stops at such a leftover beside a VM file or beside one of
-its copies below `LauncherData\backups`. It names the one step to take, such as removing the
-`.pvm-tmp` or renaming the `.pvm-old` back. The step keeps the version from before that write,
-with two exceptions:
-
-- Beside a copy whose `.pvm-old` repeats its file as it is now, it keeps the copy. When that file
-  is missing or cannot be read, it asks for the file first rather than guess.
-- Beside a raw-disk descriptor that is exactly its `.pvm-old` pointed away from the stick, byte
-  for byte, it keeps the descriptor and removes the `.pvm-old`, which names the stick's disk. When
-  one of the two, or both, cannot be read, it asks to close the program that holds it. Before the
-  fix removes such a `.pvm-old`, it checks this again.
-
-The start shows that step as a question, with No as the default. It says what a Yes puts aside,
-such as the file as it is now when the step puts its version before back. On Yes it takes exactly
-that step, checks the file again and goes on, and the start then makes its change again. On No it
-stops, and you can take the step by hand. While VMware, VirtualBox or VirtualBox's background
-service runs, it does not ask and stops with the step.
-
-The fix deletes nothing. A file the step removes goes to
-`LauncherData\backups\removed\<date-time>`, under its path below the stick folder, from where
-you can move it back. Delete that folder when you no longer need it.
-
-`-DryRun` takes the decisions of a real start and logs what would change, without changing a VM
-file or starting anything. It still adds its lines to the log and may move a full or old-format
-log aside (see [Log](#log)). It needs administrator rights, as a real start has them, and stops
-without them. Run it from an elevated PowerShell, here with `X:` as the stick's Data partition and
-the stick folder at its root:
-
-```text
-powershell -NoProfile -ExecutionPolicy Bypass -File X:\Launcher\Start-PortableVM.ps1 -DryRun
-```
-
-Where a real start would stop, a dry run logs `DRY RUN - a real start would stop here: ...`. It
-carries on with the other checks and ends with the first such message. Some stops leave
-nothing to check after them, such as settings with problems, another disk at the drive letter, a
-missing hypervisor or another run in progress. They end a dry run with a `STOPPED:` line, as they
-end a real start; after an earlier would-stop line, the dry run still exits with that line's
-message. A dry run exits with 1 exactly when its log has such a line.
-
-A dry run asks no question, neither whether to set right a write that did not finish nor whether
-to resume a saved state; it logs that a real start would ask. It does not ask VBoxManage for the
-VM list or the VM's state after it has checked the files, since that would start VirtualBox's
-background service with the stick's files. While that service runs, it waits for it like a real
-start.
-
-## Layout on the stick
-
-The stick is MBR-partitioned with 512-byte sectors. The VM sees the sectors from 0 up to the
-end of the Data partition, an NTFS partition that Windows mounts and that holds the launcher
-and the VM files.
-
-They sit in the stick folder: the folder that holds `Launcher` and `LauncherData` side by side.
-It is the Data partition's root, or a folder below it. The table's paths start from it. A tool
-that runs without `-Target` looks for the stick folder at a drive's root and one level below, so
-give `-Target` for a stick folder that lies deeper. The deploy always needs `-Target`.
-
-| Path in the stick folder | What it is |
-|---|---|
-| `Start VM.cmd` | The launcher to double-click |
-| `Start VM.desktop` | The launcher file for Linux, hidden on Windows (see [On Linux](#on-linux)) |
-| `Launcher\` | The launcher's code, which each deploy replaces as a whole; no run writes here |
-| `Launcher\Start-PortableVM.ps1` | The script `Start VM.cmd` starts |
-| `Launcher\PortableVM.psm1` | The launcher's checks and start steps |
-| `Launcher\VERSION`, `Launcher\SHA256SUMS` | The deployed version and the hashes of its code, written by the deploy tool |
-| `LauncherData\settings.psd1` | Your settings, copied from `examples\settings.example.psd1` |
-| `LauncherData\logs\launcher.log` | The log of every run (see [Log](#log)); full or older logs are kept beside it as `launcher-<date>-<time>.log` |
-| `LauncherData\backups\` | The first version of each file the launcher rewrites, and the version before its latest rewrite (`*.previous.*`), at its path below the stick folder; descriptor copies are disarmed |
-| `LauncherData\backups\legacy\` | What `-MigrateSettings` moved there: the old settings file and the copies an older launcher kept beside the VM files |
-| `Launcher.previous\` | The one earlier launcher: the one that the last deploy replaced |
-| `VMware\` | The VMware VM (`.vmx`) and its raw-disk descriptor |
-| `VirtualBox\` | The VirtualBox home: `VirtualBox.xml`, the VM folder and its descriptor |
-
-## Boot area
-
-The stick's boot area is sector 0, the MBR, with the native boot code, the disk signature by which
-the launcher finds the stick and the partition table, and the gap after it up to the first
-partition, where a boot loader such as GRUB keeps the rest of its code. In VMware and in
-VirtualBox, the guest can read and write it. A boot-loader install to the whole disk, such as
-`grub-install` on the stick's device, or a partition editor, such as fdisk, parted or GParted,
-changes the real stick. Do such a job with care, and keep a copy of the boot area first.
-
-The launcher does not mark the boot area read-only. A disk file that does so names the stick in
-two extents, a read-only one in front and a writable one. VirtualBox opens a device named twice
-only once, with the first extent's access, so it refuses every write of the guest, and the guest
-stops at its file-system check. The launcher gives both programs one layout, without the
-protection, rather than keep it in VMware alone.
-
-A partition editor must leave the Data partition where it is: the launcher checks where it
-starts and ends, and refuses to start otherwise.
-
-## Log
-
-`LauncherData\logs\launcher.log` is text in the PC's ANSI code page, one line per line of a
-message, each after a prefix with the local time to the millisecond, its UTC offset and the ID
-of the process that wrote it:
-
-```text
-2026-11-12T08:15:02.123+01:00 [4120]  Asking for administrator rights
-2026-11-12T08:15:06.904+01:00 [6732]  ----- Start VM -----
-2026-11-12T08:15:06.911+01:00 [6732]  Launcher version v0.4.0
-2026-11-12T08:15:08.320+01:00 [6732]  Stick found: disk 3 (\\.\PhysicalDrive3), drive X:, ID 5CA1AB1E
-2026-11-12T08:15:08.702+01:00 [6732]  Using VMware
-2026-11-12T08:15:09.115+01:00 [6732]  stick.vmdk already points at the stick
-2026-11-12T08:15:09.180+01:00 [6732]  Started with VMware Workstation (...)
-2026-11-12T08:15:09.182+01:00 [6732]  Timings: setup 14 ms, settings 31 ms, stick 1409 ms, choice 382 ms, checks 405 ms, files 21 ms, start 62 ms, total 2324 ms
-2026-11-12T08:15:09.183+01:00 [6732]  ----- End: exit code 0 -----
-```
-
-- The message starts after the first two consecutive spaces. This holds for the older prefix of
-  launchers before phase 4 too (`yyyy-MM-dd HH:mm:ss` and two spaces). Every line of a message
-  that spans lines has the prefix.
-- A run starts with `----- Start VM -----`, or `----- Start VM (dry run) -----`. It ends with a
-  `Timings:` line, which gives each step's duration in milliseconds, and `----- End: exit code N
-  -----`, or `----- End (dry run): exit code N -----`. A run that has its start line but no End
-  line was ended before it finished.
-- The End line comes before the run's dialog. A dialog that fails adds a `STOPPED:` line after
-  it, and the script then exits with 1. A lock that cannot be released adds a `Note:` line after
-  it.
-- Lines in which a dry run differs begin with `DRY RUN - `.
-- A `Note:` line tells of something that did not stop the run, such as Memory Integrity, which
-  makes the VM run on top of Hyper-V, or a setting the launcher ignores.
-- The script logs a few stops itself, before a run begins: another run in progress at the
-  request for administrator rights, a declined or failed request, a `PortableVM.psm1` that
-  cannot be loaded, and an error that no step handles. Each is one `STOPPED:` line, with the
-  error's details where there was one, and has no start or End line. A declined or failed request
-  adds `Error detail:` lines, and exits with 0; the others exit with 1.
-- Before Windows asks for administrator rights, the launcher logs `Asking for administrator
-  rights`; the elevated run follows under another process ID. When the request line is the last
-  line of `launcher.log`, the elevated launcher did not run, and an elevated dry run shows why. A
-  log that was moved aside can end with the request line of the run that moved it; that run's
-  lines start the new `launcher.log`.
-- When a start points a disk file at the stick, the line with the new layout is followed by one
-  that says why, by kinds only and never a value from the stick, for example
-  `stick.vmdk: rewritten because the disk device differs`. The kinds are the disk device, a size,
-  a start offset, the access mode, the extent type, the number of extents, a missing or different
-  `createType` line, and other line content. A file that differs only in blanks or tabs at the end
-  of those lines, or in case, is left alone and logged as `already points at the stick`.
-- An unexpected error adds `Error detail:`, `Error ID:` and `Error trace:` lines, which can name
-  paths on the stick.
-- When `launcher.log` holds 1 MiB or more, or its first line has the older prefix, the next run
-  moves it to `launcher-<yyyyMMdd-HHmmss>.log` in the same folder and starts a new one. The
-  launcher deletes no log.
-- To compare runs, drop the prefixes and the `Timings:` lines.
-
-## Requirements
-
-- Windows 10 or 11 with Windows PowerShell 5.1.
-- VMware Workstation or VirtualBox 7 on each PC where the stick is used.
-- Administrator rights on that PC.
+The launcher starts a VM that is already there; it does not create one. This repository has no
+guide for creating the VM on the stick yet.
 
 ### On Linux
 
-A Debian-based Linux with VirtualBox 7, PowerShell 7.4 or newer (`pwsh`), polkit (`pkexec` and
-the desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the
-messages. Without `pwsh` a double-click on the launcher file shows nothing, since no message can
-be shown without it.
+A Debian-based Linux with VirtualBox 7, PowerShell 7.4 or newer (`pwsh`), polkit (`pkexec` and the
+desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the messages.
+Without `pwsh` a double-click on the launcher file shows nothing, since no message can be shown
+without it.
 
-Start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data part. The deploy
-puts it there and marks it hidden, so Windows' Explorer does not show it; the Linux file manager
-still does. The deploy itself runs on Windows only.
+You start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data partition. The
+deploy puts it there and marks it hidden, so Windows' Explorer does not show it; the Linux file
+manager still does. The deploy itself runs on Windows only.
 
-- Open only the Data part in the file manager. A click on another partition of the stick in its
-  side pane opens that partition, and a start then stops until it is closed: right-click it in the
-  side pane and choose Unmount. The eject sign beside it would close the whole stick, the Data part
-  included.
-- Until the file manager trusts the launcher file, it shows it by its file name,
-  `Start VM.desktop`, not as "Start VM", and asks before it runs it; Thunar 4.20 offers
-  "Mark As Secure And Launch" there. A deploy that leaves the file as it is keeps that trust; a
-  deploy that changes the file brings the question back once.
-- Start it as your own user, never with sudo: VirtualBox would keep the VM's files as root's.
-- The first start after each plug-in asks for the administrator password once, in the system's
+- **Open only the Data partition** in the file manager. A click on another partition of the stick
+  in its side pane opens that partition, and a start then stops until it is closed. To close it,
+  right-click it in the side pane and choose Unmount. The eject sign beside it would close the
+  whole stick, the Data partition included.
+- **Trust the launcher file once.** Until the file manager trusts it, it shows the file as
+  `Start VM.desktop`, not "Start VM", and asks before it runs it. Thunar 4.20 offers "Mark As
+  Secure And Launch" there. A deploy that leaves the file as it is keeps that trust; a deploy that
+  changes it brings the question back once.
+- **Start it as your own user, never with sudo.** VirtualBox would keep the VM's files as root's.
+- **The first start after each plug-in asks for the administrator password** in the system's
   "Authenticate" window with Cancel and Authenticate. It gives your user access to the stick's
-  whole disk until the stick is unplugged or ejected, or the PC restarts; nothing is installed on
+  whole disk until the stick is unplugged or ejected, or the PC restarts. Nothing is installed on
   the PC.
-- The read-only check runs on Linux too, from the clone (see [Get it](#get-it)) and without the
-  password. `-Target` is the stick folder; here it is the folder where the Data part is mounted,
-  for a stick folder at the Data part's root:
+- **The read-only check runs on Linux too,** from the unpacked release and without the password.
+  `-Target` is the folder where the Data partition is mounted, here for a stick folder at its
+  root:
 
   ```text
   pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
   ```
 
-  For a stick folder one level below, add its name to that path. Without `-Target` it looks
-  below `/media` and `/run/media`, at the mounted Data part and one level below. On Linux it
-  also says whether your user may use the stick's disk already, so that the next start asks for
-  no password, and which partitions in the VM's part of the stick are open.
+  On Linux it also says which partitions in the VM's part of the stick are open. It says too
+  whether your user may use the stick's disk already, so that the next start asks for no
+  password.
 
 ## Get it
 
-Download the zip of the newest release, and the `SHA256SUMS` beside it, from the
-[releases page](https://github.com/Ochsyp/portable-vm-launcher/releases). Check that the zip's
-hash is the one in `SHA256SUMS`, then unblock the zip and unpack it:
+1. Download the zip of the newest release, and the `SHA256SUMS` beside it, from the
+   [releases page](https://github.com/Ochsyp/portable-vm-launcher/releases). Take the release's
+   zip, not GitHub's "Download ZIP" of a branch. That one holds the `VERSION` of the last
+   release, so a deploy from it would name that version for newer code.
+2. In PowerShell, in the download folder, print the zip's hash:
 
-```text
-Get-FileHash -Algorithm SHA256 .\portable-vm-launcher-X.Y.Z.zip
-Unblock-File .\portable-vm-launcher-X.Y.Z.zip
-```
+   ```text
+   Get-FileHash -Algorithm SHA256 .\portable-vm-launcher-X.Y.Z.zip
+   ```
 
-Without the unblock, Windows' Extract All marks every unpacked file as downloaded, and the tools
-below, which run with `-ExecutionPolicy RemoteSigned`, refuse to start. With the GitHub CLI,
-`gh attestation verify <zip> --repo Ochsyp/portable-vm-launcher` also shows that GitHub Actions
-built the zip from this repository.
+3. Compare it with the zip's line in `SHA256SUMS`. **If they differ, stop:** delete the zip and
+   download it again.
+4. Unblock the zip, then unpack it with Extract All:
 
-A clone of this repository works the same way, and also holds the tests and the stick checks of
-a pull request. The tools run from the top of either folder, which this README calls the clone.
+   ```text
+   Unblock-File .\portable-vm-launcher-X.Y.Z.zip
+   ```
 
-Take the release's zip, not GitHub's "Download ZIP" of a branch: that one holds the `VERSION` of
-the last release, so a deploy from it would name that version for newer code.
+   Without the unblock, Windows marks every unpacked file as downloaded, and the tools, which run
+   with `-ExecutionPolicy RemoteSigned`, refuse to start.
 
-## Settings
+On Linux, `sha256sum --check --ignore-missing SHA256SUMS` in the download folder does steps 2
+and 3, and no unblock is needed.
 
-`tools\New-StickSettings.ps1` writes `LauncherData\settings.psd1` for a stick, run from the clone
-with the stick plugged in and `X:\` as the folder that holds, or is to hold,
-`Launcher` and `LauncherData`:
+With the GitHub CLI, `gh attestation verify <zip> --repo Ochsyp/portable-vm-launcher` also shows
+that GitHub Actions built the zip from this repository.
 
-```text
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
-```
+The commands below run in the folder that holds `README.md` and `tools`. A clone of this repository
+works the same way, and also holds the tests and the stick checks of a pull request.
 
-It reads the stick's identity as the launcher checks it. It finds the one `.vmx`, `.vbox` and
-`VirtualBox.xml` below that folder; `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome` name
-them when there are more. It writes the file only when there is none and only when each VM file
-attaches one raw disk on the stick. It needs no administrator rights and prints key names, never
-values.
+## Set up a stick
 
-- With `-Compare` it writes nothing on the stick. It names the keys that differ from the settings
-  there, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. On
-  a stick that has settings, give `-Compare`, since without it the tool stops at the settings
-  file there.
-- It also says whether host I/O cache is on for the VirtualBox controller that holds the stick
-  disk. `-TurnOnHostIOCache` switches it on. It changes that one setting in the `.vbox`, with
-  copies below `LauncherData\backups`, and only while VirtualBox is closed and the VM has no
-  saved state or snapshots.
+Run these steps on Windows, with the stick plugged in. In the examples `X:\` is the stick folder:
+the folder that holds, or is to hold, `Launcher` and `LauncherData`. It is the Data partition's
+root, or a folder one level below it.
+[Layout on the stick](docs/how-it-works.md#layout-on-the-stick) says what lies where.
 
-Or copy `examples\settings.example.psd1` from this repository to `LauncherData\settings.psd1` on
-the stick, fill it in and delete its `IsExample` line; its comments say how to read each value.
-Until then the launcher stops and says the file is still the example.
+**Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
+folder, and a start then gives that disk to the VM. The tools refuse only the PC's own Windows
+disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size.
 
-- The settings follow schema 2 (`SchemaVersion = 2`). Every value is checked before the launcher
-  reads the PC, and a value of the wrong type or an unknown word is refused rather than guessed.
-- The path settings are relative to the stick folder, without a drive, `.` or `..`.
-- The VM's size settings, `VmSizing`, `VmCpus`, `VmMemoryGB`, `VmMaxCpus` and `VmMaxMemoryGB`,
-  are optional.
-- `VMwareDisk`, `VirtualBoxDisk` and `VirtualBoxVmUuid` are optional: the launcher reads them from
-  the `.vmx` and the `.vbox`. Set one only to have the launcher check it; a value that differs
-  from the VM's file stops the start and names both.
-- The launcher ignores `HideDataPartition` and `ProtectBootArea`. A file may keep them, whatever
-  their value, and the log notes each on every start.
-- Keep the file ASCII, or save it as UTF-8 with BOM; a file without a byte order mark that holds
-  other characters is refused.
+1. **Write the settings.** The settings tool reads the stick's identity and the VM's files, and
+   writes `LauncherData\settings.psd1`. It needs no administrator rights. On a stick that already
+   has settings, add `-Compare`: then it writes no settings and names the keys that differ.
 
-An older launcher may refuse these settings, so change them before you go back to one. A
-launcher from before request r9 refuses the size settings, and one from before phase 8 refuses
-`ProtectBootArea`. A launcher from before phase 7 needs `VMwareDisk`, `VirtualBoxDisk` and
-`VirtualBoxVmUuid`.
+   ```text
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
+   ```
 
-## Install or update
+   [Settings](docs/reference.md#settings) lists every key and the tool's
+   other options.
+2. **Shut down every VM on the PC.** The deploy refuses while a VM runs.
+3. **Try the deploy first with `-WhatIf`.** It runs every check and says what it would change and
+   remove, and changes nothing:
 
-`tools\Deploy-PortableVM.ps1` copies the launcher from the clone to a stick.
-`-Target` is the stick folder, here `X:\`, the root of the stick's Data partition:
+   ```text
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -WhatIf
+   ```
 
-```text
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\
-```
+4. **Deploy.** Run the same line without `-WhatIf`. It copies the launcher to the stick, checks
+   every copy, and keeps the launcher it replaces as `Launcher.previous`:
 
-It needs a `LauncherData\settings.psd1` that passes the launcher's checks, and refuses while a
-VM runs on the PC. On a stick without a `Launcher` folder it installs the launcher. Otherwise
-it builds the new launcher in `Launcher.new` and checks every copy against the clone before it
-changes anything. Then the old `Launcher` becomes `Launcher.previous`, an older launcher `.cmd`
-in the stick folder moves in there too, and `Start VM.cmd` takes its place. `-WhatIf` runs the
-checks only and says what it would remove.
+   ```text
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\
+   ```
 
-Last, the deploy writes `Start VM.desktop`, the launcher file for Linux, in the stick folder when
-it is missing or differs from the clone's, and marks it hidden. An equal file it leaves as it is.
-The file never moves into `Launcher.previous`: it starts whichever launcher `Launcher` holds. A
-`Start VM.desktop` that does not start the launcher, that is a folder, a link or read-only, or a
-copy that a write of it left, stops the deploy before its first change. If that last write fails,
-the new launcher is in place and the message says so.
+5. **Check the stick** with the read-only check below. On a new stick it ends with
+   `RESULT: ATTENTION` for each disk file that still points at the stick; otherwise it should end
+   with `RESULT: OK`.
 
-A deploy keeps one earlier launcher, so no folder has to be moved by hand between deploys. It
-deletes one thing: the earlier launcher copy that the new `Launcher.previous` replaces, and only
-when every file in it is what a deploy wrote. It never touches `LauncherData`, the VM files or any
-other folder. The older copy waits as `Launcher.previous.remove` until the new launcher is in
-place and checked.
+On a new stick, each program's disk file points at the stick until the first start through the
+launcher in that program has ended. Until then a start from that program's own window would reach
+the stick. Start the VM once through the launcher in each program, and shut the guest down. For
+the VirtualBox start on a PC with both programs, set `Hypervisor = 'VirtualBox'` in the settings,
+and set it back afterwards. Then check again.
 
-- A `Launcher.previous` that holds anything else, such as the old settings after a migration,
-  stops the deploy before its first change, and the message says what to move away.
-- A changed `Launcher` stops it too while a `Launcher.previous` exists, because that `Launcher`
-  would become the only way back.
-- If a deploy is cut off, the next one finishes the removal or names the renames to do.
-- A deploy of the commit that `Launcher` already holds, file for file, stops before any change,
-  so the earlier version stays in `Launcher.previous`. The one exception: it brings
-  `Start VM.desktop` in line with the clone, if that differs.
+To update the launcher later, unpack the new release and repeat steps 2 to 5.
+[Install and update](docs/install-and-update.md) says what the deploy keeps, what stops it, and
+how to go back to the previous launcher.
 
-A stick whose settings are still in `Launcher\settings.psd1`, from a launcher before phase 3,
-needs one deploy with `-MigrateSettings`; try it with `-WhatIf` first, which prints the plan:
+## Use it
 
-```text
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -MigrateSettings -WhatIf
-```
+### Start the VM
 
-It writes `LauncherData\settings.psd1` as schema 2 with every value and comment of the old file,
-adds `-VmDisplayName` and `-GuestName` when you give them, and keeps a copy of the old file in
-`LauncherData\backups\legacy\Launcher`. It moves `Launcher\launcher.log` to `LauncherData\logs`.
-It moves the copies an older launcher kept beside the VM files (`*.vmdk.orig`,
-`*.vbox.launcher-backup`, `VirtualBox.xml.launcher-backup`) to `LauncherData\backups\legacy`,
-where it disarms the descriptor copies. Any other `*.orig` or `*.launcher-backup` file stays
-where it is, and the report counts it. A settings file without a byte order mark whose values
-read differently as UTF-8 and as ANSI is refused until it is saved with one.
+- **Windows:** double-click `Start VM.cmd` in the stick folder, and allow the administrator
+  rights. A VM needs them to use a physical disk.
+- **Linux:** double-click `Start VM.desktop` in the stick folder, as your own user.
 
-The code swap comes last, so the old launcher works until then. If the migration stops before the
-code swap, remove what its message names, if anything, and run the same command again. It keeps
-the `LauncherData\settings.psd1` it wrote and moves what is left, also a log or copy that the old
-launcher wrote in between. When the two settings files differ by then, it names the settings that
-differ and asks you to make the files agree first. If it stops later, do what its message says;
-the new launcher is in place by then.
+With `Hypervisor = 'Auto'`, the default, the launcher resumes a saved VM in the program that saved
+it. Otherwise it takes VMware Workstation if the PC has it and the VM has a `.vmx`, else
+VirtualBox; on Linux it is always VirtualBox. It runs once at a
+time on a PC: a second double-click says that another run is in progress.
 
-To go back, rename `Launcher` to any other name, rename `Launcher.previous` to `Launcher`, and
-move the old `.cmd` from it back to the stick folder. After a migration, `Launcher.previous`
-still holds the old settings file, so the old launcher finds it; `Start VM.cmd` can stay. Going
-back reaches one version. For an older one, deploy an older release, or that commit of a clone.
+1. The launcher checks the settings, the stick's identity, the VM's files and the PC. Any failed
+   check stops it before it changes anything, with a message that says why.
+2. It points the disk file of the program it starts at the stick ("arms" it) and starts the VM.
+3. If the VM does not run within 60 seconds, it points the file away again and says so.
+4. Otherwise it stays in the background, hidden, and checks every 5 seconds whether the VM still
+   runs.
+5. When the VM has ended, it points the disk file away from the stick ("disarms" it) and ends.
 
-## Public interface
+[How it works](docs/how-it-works.md) lists every check and what each step writes.
 
-What a stick, a script or a user may rely on between versions:
+### Check the stick
 
-- `Start VM.cmd` at the stick folder starts the launcher; `Launcher\Start-PortableVM.ps1
-  -DryRun` takes a real start's decisions without changing a VM file or starting anything,
-  writing only its log, and needs administrator rights.
-- While a start or a dry run runs, the launcher holds the named mutex
-  `Global\PortableVM-Launcher`.
-- Log lines start with the prefix that *Log* describes; the message follows the first two
-  consecutive spaces.
-- Exit codes: the launcher returns 0 when the VM started, is already running, or a dry run
-  passed, in which a real start would not stop; else 1, also when another run of the launcher is
-  in progress. The script that asks for administrator rights returns 0 once it has asked, also
-  when the request was declined (the log says so), and 1 when another run held the lock.
-  `tools\Deploy-PortableVM.ps1` returns 0 when done, 1 when it refused or failed;
-  `tools\Get-StickInventory.ps1` 0 after its report, 2 when it cannot run;
-  `tools\Compare-StickDryRun.ps1` (in a clone) 0 when the check passed, 1 when it refused or
-  failed;
-  `tools\Test-StickState.ps1` 0 when nothing needs attention, 1 when something does, 2 when it
-  cannot run;
-  `tools\New-StickSettings.ps1` 0 when it wrote the settings or they are the same, 1 when they
-  differ or it wrote nothing, 2 when it cannot run;
-  `tools\Find-PrivateData.ps1` (in a clone) 0 when clean, 1 on a finding, 2 when it cannot run.
-- The settings are `LauncherData\settings.psd1` in schema 2; `examples\settings.example.psd1`
-  lists every key with its default.
-- `Launcher` holds code only, which each deploy replaces; `LauncherData` holds what the launcher
-  keeps between runs, which a deploy leaves alone.
-- `<file>.pvm-tmp` and `<file>.pvm-old` beside a file are the copies of a write that did not
-  finish; the launcher asks whether to take the step that sets it right, and the deploy tool
-  stops at them and names the step.
-- `LauncherData\backups\removed\<date-time>` holds what the launcher's guided fix moved aside.
+The read-only check shows how the stick stands at any time. It writes, moves and starts nothing,
+and needs no administrator rights. Run it after a start, before a deploy, or whenever something
+looks wrong.
 
-## Arm, verify, watch
-
-While no VM runs, both disk files point at no disk: their raw-disk extents name the device
-`\\.\PortableVM-disarmed`, or `/dev/PortableVM-disarmed` after a run on Linux, which does not
-exist ("disarmed"). A VM started from VMware's or VirtualBox's own window, or with another disk
-in the stick's place, then finds no disk and writes nowhere. Only a start through the launcher
-points the disk file of the program it starts at the stick ("armed"), right after reading the
-stick's identity once more.
-
-After the start, the launcher checks that the VM runs: within 60 s, VMware must run a
-`vmware-vmx` process for the VM's `.vmx`, or VirtualBox a VM process for its UUID. If not, it
-points the disk file away from the stick again and says so.
-
-Then it stays in the background, hidden and with the administrator rights it was given: no
-window stays open, and Task Manager lists it as Windows PowerShell. It checks every 5 s whether
-the VM still runs. A check that fails for a moment is logged once and tried again. After 60 s of
-failed checks the launcher stops watching and says so, leaving the file armed.
-
-When the VM has ended, the launcher points the disk file away from the stick and logs how long
-the VM ran. After a VirtualBox start it then waits up to 60 s for VirtualBox's background service
-to end and reads the disk file once more. Should the service have pointed it at the stick again,
-the log says so, and the launcher points it away once more. Should the first try to point the
-file away fail while the service still holds it, the launcher tries once more after that wait.
-Then it ends.
-
-A start that stops after the arm, such as a VirtualBox that cannot start the VM, also points the
-file away before it ends. Any stop that leaves the file pointed at the stick says so in its
-message, and the log says why.
-
-If the launcher is cut off while the VM runs (the PC crashes, the stick is pulled, you sign out,
-or its Windows PowerShell process is ended in Task Manager), the disk file stays armed. The
-read-only check then says "points at the stick: yes, although no VM runs" and needs attention.
-The next start through the launcher sets it right.
-
-## Check the stick
-
-To see how the stick stands at any time, without changing anything and without administrator
-rights, run the read-only check from the clone:
+On Windows:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
 ```
 
-It reports whether the settings pass, whether the stick is the configured one, writes that did
-not finish, the VM files and their copies, whether each disk file points at the stick, and saved
-states. It also reports VirtualBox's VM list for Linux, which system started the VM last with
-VirtualBox, and the last run in the log, by kinds and counts only. On Linux, see
-[On Linux](#on-linux). It ends with `RESULT: OK`, `RESULT: ATTENTION - <what>` or
-`RESULT: FAILED - <reason>`. A `Note:` line of the last run does not turn the result: read the
-kinds of the last run's lines too.
+On Linux, with PowerShell 7, where `-Target` is the folder where the Data partition is mounted:
 
-## Known limits
+```text
+pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
+```
 
-These rules and limits hold for the current version:
+For a stick folder one level below the Data partition's root, add its name to the path. Without
+`-Target` it looks for the stick folder at a drive's root and one level below; on Linux, below
+`/media` and `/run/media`.
 
-- **Never boot the stick another way while the VM is suspended or saved.** The resume would
-  write the VM's old view of the disk over what changed in between, which can corrupt the
-  guest's file system. Resume the VM through the launcher and shut the guest down first.
-- **Start and resume the VM only through the launcher**, never from the VMware or VirtualBox
-  window or library. Between runs the disk file names no disk, so such a start finds no disk;
-  only a launcher cut off while the VM ran leaves it armed (see
-  [Arm, verify, watch](#arm-verify-watch)).
-- **VirtualBox: keep "Use Host I/O Cache" on** for the controller that holds the raw disk. With
-  it off, VirtualBox takes every volume of the stick offline, the Data partition included. A
-  VirtualBox start stops when it is off.
-- A second double-click while Windows still asks for administrator rights for the first one, or
-  in the second after that, asks again. That second run then stops, saying that another run is in
-  progress.
-- A start keeps the lock until the VM has ended, so every double-click meanwhile says that another
-  run is in progress.
-- While a run waits for the answer to its resume question, or hangs, it keeps the lock too. Answer
-  the question. A run that hangs while no VM runs shows no window: end its Windows PowerShell
-  process in Task Manager, or sign out; the next run then takes the lock. While the VM runs, that
-  process is the watch: leave it running.
+It ends with one of these lines:
 
-## Development
+| Last line | Exit code | Means |
+|---|---|---|
+| `RESULT: OK - nothing needs attention` | 0 | All is well |
+| `RESULT: ATTENTION - <what needs it>` | 1 | Read what it names; [What can go wrong](#what-can-go-wrong) says what to do |
+| `RESULT: FAILED - <reason>` | 2 | The check could not run |
 
-The launcher's code is in `src`, the tools in `tools`, the tests in `tests`, the example
-settings in `examples` and the CI stages in `ci`.
-[CONTRIBUTING.md](https://github.com/Ochsyp/portable-vm-launcher/blob/main/CONTRIBUTING.md)
-says how a change is made and checked: the workflow, the git hooks, the checks to run and the
-tests on the stick. [SECURITY.md](SECURITY.md) gives the trust model.
+[The read-only check](docs/reference.md#the-read-only-check) lists everything it reports, and the
+`Note:` lines that do not change the result line.
+
+### Try a start without starting: the dry run
+
+A dry run takes every decision of a real start and logs what would change. It changes no VM file
+and starts nothing, but it adds its lines to the log. It needs administrator rights, so run it from
+an elevated PowerShell. Here the stick folder is the root of `X:`:
+
+```text
+powershell -NoProfile -ExecutionPolicy Bypass -File X:\Launcher\Start-PortableVM.ps1 -DryRun
+```
+
+It exits with 1 when a real start would stop; [Dry run](docs/reference.md#dry-run) says how to read
+it.
+
+## What can go wrong
+
+The launcher stops with a message that names the problem and the step to take. These are the
+common cases:
+
+| What you see | What to do |
+|---|---|
+| "Another run is in progress" | A start holds the lock until the VM ends. A double-click during the first administrator prompt, or just after it, brings a second prompt; that run then stops this way. |
+| A question about a write that did not finish | A crash or a pulled stick cut off a write. No is the default and stops; Yes takes the one step it names. See [Writes that did not finish](docs/how-it-works.md#writes-that-did-not-finish). |
+| A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
+| The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
+| A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
+| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | On a Windows PC, also for a Linux user: close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1 with `-Compare -TurnOnHostIOCache` added. |
+| A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
+| A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
+| A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |
+| A stop because both programs hold a saved state | The message says which is newer. Discard the other in its own program. |
+| A stop for too little memory | The PC would keep less than 2 GB with the VM running. Use a PC with more memory; see [The VM's size](docs/how-it-works.md#the-vms-size). |
+| A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out; the next run then takes the lock. While a VM runs, that process is the watch: leave it running. |
+
+A run that waits for an answer to its resume question keeps the lock too: answer the question.
+The log, `LauncherData\logs\launcher.log`, records every run; [Log](docs/reference.md#log) says
+how to read it.
+
+## Where the details are
+
+- [How it works](docs/how-it-works.md): every check before a start, arming and watching, safe
+  writes, the VM's size, the boot area and the layout on the stick.
+- [Reference](docs/reference.md): the settings, the tools and their exit codes, the log, the dry
+  run and what stays the same between versions.
+- [Install and update](docs/install-and-update.md): the deploy in detail, going back, and moving
+  the settings of an old launcher.
+- [CHANGELOG.md](CHANGELOG.md): what each release changed.
+- [SECURITY.md](SECURITY.md): how to report a problem, and the trust model.
+- [CONTRIBUTING.md](https://github.com/Ochsyp/portable-vm-launcher/blob/main/CONTRIBUTING.md): how
+  a change is made and checked.
 
 ## Licence
 

@@ -13,8 +13,8 @@
     - reads the stick's identity once more, then points the VM's raw-disk file at that disk
       number ("arms" it), and checks that the VM starts,
     - stays in the background while the VM runs, hidden, and points the raw-disk file away from
-      the stick again when the VM has ended ("disarms" it), as the README's "Arm, verify, watch"
-      says,
+      the stick again when the VM has ended ("disarms" it), as "Arm, verify, watch" in
+      docs/how-it-works.md says,
     - fixes the stick's drive letter in the VirtualBox files,
     - refuses to start the VM in one program while it has a saved state in the other.
   One run at a time: a start or a dry run holds the lock Global\PortableVM-Launcher, a start
@@ -22,8 +22,8 @@
   administrator rights.
 
   The checks and start steps are in PortableVM.psm1 next to this script.
-  Settings: ..\LauncherData\settings.psd1. Log: ..\LauncherData\logs\launcher.log, as the
-  README's Log section describes it.
+  Settings: ..\LauncherData\settings.psd1. Log: ..\LauncherData\logs\launcher.log, as "Log" in
+  docs/reference.md describes it.
   -DryRun takes a real start's decisions and logs what would change, without changing a VM file
   or starting anything; it adds to the log and may move a full or old-format log aside. It needs
   administrator rights, as a real start has them.

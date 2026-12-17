@@ -62,6 +62,7 @@ for member in "${outside[@]}"; do fail "$member is outside the folder $prefix"; 
 
 required=(
     "$manifest" CHANGELOG.md LICENSE README.md SECURITY.md VERSION
+    docs/how-it-works.md docs/install-and-update.md docs/reference.md
     'Start VM.cmd' 'Start VM.desktop' examples/settings.example.psd1
     src/PortableVM.psm1 src/Start-PortableVM.ps1
     tools/Deploy-PortableVM.ps1 tools/Get-StickInventory.ps1
