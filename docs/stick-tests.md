@@ -226,8 +226,9 @@ outer PowerShell from expanding the `$` names:
 powershell -NoProfile -Command '$m = [System.Threading.Mutex]::new($false, ''Global\PortableVM-Launcher''); $null = $m.WaitOne(0)'
 ```
 
-Start the next elevated scratch dry run as a new process. It logs that an earlier run ended
-without releasing the lock and that it took the lock over. Then it stops at the missing settings. `$k.Dispose()` ends the test.
+Start the next elevated scratch dry run as a new process. It logs that an earlier run ended without
+releasing the lock and that it took the lock over. Then it stops at the missing settings.
+`$k.Dispose()` ends the test.
 
 To compare dry runs by hand, drop the log prefixes, which end at the first two consecutive spaces,
 and the `Timings:` lines.

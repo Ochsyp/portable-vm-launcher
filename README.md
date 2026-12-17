@@ -14,7 +14,8 @@ Windows, and with VirtualBox on Linux too.
 Keep these rules every time. Breaking one can damage the guest's file system on the stick.
 
 - **Start and resume the VM only through the launcher,** never from the VMware or VirtualBox window
-  or library. Between runs the VM's disk file names no disk, so such a start finds none.
+  or library. Once the VM has run through the launcher in a program, that program's disk file
+  names no disk between runs, so such a start finds none.
 - **Never boot the stick another way while the VM is suspended or saved.** The resume would write
   the VM's old view of the disk over what changed in between. Resume the VM through the launcher
   and shut the guest down first.
@@ -115,15 +116,15 @@ and 3, and no unblock is needed.
 With the GitHub CLI, `gh attestation verify <zip> --repo Ochsyp/portable-vm-launcher` also shows
 that GitHub Actions built the zip from this repository.
 
-The commands below run in the folder that holds `README.md` and `tools`. A clone of this repository works the
-same way, and also holds the tests and the stick checks of a pull request.
+The commands below run in the folder that holds `README.md` and `tools`. A clone of this repository
+works the same way, and also holds the tests and the stick checks of a pull request.
 
 ## Set up a stick
 
 Run these steps on Windows, with the stick plugged in. In the examples `X:\` is the stick folder:
 the folder that holds, or is to hold, `Launcher` and `LauncherData`. It is the Data partition's
-root, or a folder one level below it; [Layout on the stick](docs/how-it-works.md#layout-on-the-stick)
-says what lies where.
+root, or a folder one level below it.
+[Layout on the stick](docs/how-it-works.md#layout-on-the-stick) says what lies where.
 
 **Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
 folder, and a start then gives that disk to the VM. The tools refuse only the PC's own Windows
@@ -233,8 +234,9 @@ It ends with one of these lines:
 | `RESULT: ATTENTION - <what needs it>` | 1 | Read what it names; [What can go wrong](#what-can-go-wrong) says what to do |
 | `RESULT: FAILED - <reason>` | 2 | The check could not run |
 
-A `Note:` line in the last run does not change the result line, so read the kinds of line listed
-for the last run as well. [The read-only check](docs/reference.md#the-read-only-check) lists everything it reports.
+A `Note:` line in the last run does not change the result line, so read the kinds of line listed for
+the last run as well. [The read-only check](docs/reference.md#the-read-only-check) lists everything
+it reports.
 
 ### Try a start without starting: the dry run
 
@@ -261,7 +263,7 @@ common cases:
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off | On Windows, close VirtualBox, wait a minute for its background service to end, and run the settings tool with `-Compare -TurnOnHostIOCache`. The VM must have no saved state or snapshots. |
+| A stop because host I/O cache is off | On a Windows PC, also for a Linux user: close VirtualBox, wait a minute, then run the settings tool with `-Compare -TurnOnHostIOCache`. The VM needs no saved state or snapshots. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |

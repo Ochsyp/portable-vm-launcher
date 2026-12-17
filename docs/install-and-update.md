@@ -119,10 +119,10 @@ there. A later deploy asks you to move that file away; a copy stays in
 ## Move the settings of an old launcher
 
 Early launchers, all older than 1.0.0, keep their settings in `Launcher\settings.psd1`. A stick
-whose settings are still there needs one deploy with `-MigrateSettings`. It refuses while a `Launcher.previous` exists: move that folder
-off the stick first, to a folder on the PC. It holds a launcher older than the one the migration
-keeps, so delete it once the new launcher works. **Then try it with `-WhatIf`,** which prints the plan
-and changes nothing:
+whose settings are still there needs one deploy with `-MigrateSettings`. It refuses while a
+`Launcher.previous` exists: move that folder off the stick first, to a folder on the PC. It holds a
+launcher older than the one the migration keeps, so delete it once the new launcher works. **Then
+try it with `-WhatIf`,** which prints the plan and changes nothing:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -MigrateSettings -WhatIf
@@ -146,9 +146,10 @@ The code swap comes last, so the old launcher works until then.
 - **If the migration stops before the code swap,** the old launcher keeps working. You see this
   when `Launcher\VERSION` is still the old one.
 
-  Remove what its message names, if anything, and run the same command again. It keeps the `LauncherData\settings.psd1` it wrote, and moves what is
-  left, also a log or copy that the old launcher wrote in between. When the two settings files
-  differ by then, it names the settings that differ and asks you to make the files agree first.
+  Remove what its message names, if anything, and run the same command again. It keeps the
+  `LauncherData\settings.psd1` it wrote, and moves what is left, also a log or copy that the old
+  launcher wrote in between. When the two settings files differ by then, it names the settings that
+  differ and asks you to make the files agree first.
 - **If it stops later,** do what its message says; the new launcher is in place by then.
 - **To undo a migration that stopped before the code swap:** if it moved nothing yet, rename
   `LauncherData` to `LauncherData.bad`. If it moved something, also move back by hand the log from

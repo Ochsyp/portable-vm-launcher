@@ -1,8 +1,8 @@
 # Security policy
 
-portable-vm-launcher has a single maintainer. It runs from a USB stick and starts a VM on the stick's
-raw disk. On Windows it runs with administrator rights. On Linux it runs as the user, and asks for
-the administrator password once per plug-in for access to the stick's disk.
+portable-vm-launcher has a single maintainer. It runs from a USB stick and starts a VM on the
+stick's raw disk. On Windows it runs with administrator rights. On Linux it runs as the user, and
+asks for the administrator password once per plug-in for access to the stick's disk.
 
 <!-- standard:begin reporting -->
 ## Reporting a vulnerability
@@ -39,7 +39,8 @@ Never paste a real `settings.psd1`, `launcher.log`, `launcher-*.log`, `.vmx`, `.
 - The guest can write the stick's boot area, the MBR and the gap before the first partition, in
   both programs; see [Boot area](docs/how-it-works.md#boot-area).
 - While the VM runs, the launcher keeps running in the background, hidden; on Windows with the
-  administrator rights it was given. It needs them to point the disk file away from the stick when the VM ends.
+  administrator rights it was given. It needs them to point the disk file away from the stick when
+  the VM ends.
   - In that time it only reads the process list and, at the end, writes that disk file and its
     copies.
   - Task Manager lists it as Windows PowerShell. Ending it there leaves the disk file pointed at

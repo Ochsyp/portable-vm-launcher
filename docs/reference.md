@@ -237,9 +237,9 @@ error's details where there was one, and has no start or End line:
 | an error that no step handles | 1 |
 
 A full log is moved aside when `launcher.log` holds 1 MiB or more, or when its first line has the
-older prefix. The next run moves it to `launcher-<yyyyMMdd-HHmmss>.log` in the same folder and starts a new one. A log that was moved
-aside can end with the request line of the run that moved it; that run's lines start the new
-`launcher.log`. The launcher deletes no log.
+older prefix. The next run moves it to `launcher-<yyyyMMdd-HHmmss>.log` in the same folder and
+starts a new one. A log that was moved aside can end with the request line of the run that moved it;
+that run's lines start the new `launcher.log`. The launcher deletes no log.
 
 ## What stays the same between versions
 
