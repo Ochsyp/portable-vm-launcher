@@ -8,7 +8,7 @@ settings*.psd1.*
 *.bak
 
 # The code lives in src. A Launcher or LauncherData folder in a clone holds only a copy of a
-# stick's real settings, log and backups, whose values tools\Find-PrivateData.ps1 looks for.
+# stick's real settings, log and backups, which must never be committed.
 /Launcher/
 /LauncherData/
 

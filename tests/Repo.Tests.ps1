@@ -1,10 +1,8 @@
 # Repository rules that keep private data out and the files usable on Windows: what git tracks,
-# how it stores text, that the sources are ASCII and parse in Windows PowerShell 5.1, static
-# guards on what the launcher and the tools may do, and that tools\Find-PrivateData.ps1 finds
-# what it should. The file checks read git's index, so a new file counts once it is staged. The
-# repository standard's own suites test its hooks and its privacy scan. The Find-PrivateData
-# checks build small sample repositories in TestDrive; their private-looking values are put
-# together at run time, so this file itself passes the privacy scan.
+# how it stores text, that the sources are ASCII and parse in Windows PowerShell 5.1, and static
+# guards on what the launcher and the tools may do. The file checks read git's index, so a new
+# file counts once it is staged. The repository standard's own suites test its hooks and its
+# privacy scan.
 
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
@@ -15,9 +13,6 @@ BeforeAll {
     # The PowerShell sources of the launcher and the tools, as full paths.
     $script:sources = @($script:tracked | Where-Object { $_ -match '^(src|tools)/[^/]+\.(ps1|psm1)$' } |
             ForEach-Object { Join-Path $script:repoRoot $_ })
-    $script:utf8 = New-Object System.Text.UTF8Encoding $false
-    # A name with a letter outside ASCII, as a denylisted name can have.
-    $script:sampleName = 'K' + [char]0x00E9 + 'l' + [char]0x00F8 + 'n' + [char]0x00EF
 
     # Return the syntax tree of the PowerShell file $Path.
     function Get-SourceAst {
@@ -99,36 +94,6 @@ BeforeAll {
                 Function = $function
             }
         }
-    }
-
-    # Run git with $Arguments in the repository at $Path; throw when git fails.
-    function Invoke-SampleGit {
-        param([string]$Path, [string[]]$Arguments)
-        $output = & git -C $Path -c core.autocrlf=false -c commit.gpgsign=false @Arguments 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "git $($Arguments[0]) failed: $output" }
-    }
-
-    # Create an empty repository at $Path with a test identity, and write the files in $Files
-    # (relative path = content) as UTF-8 without a BOM.
-    function Initialize-SampleRepository {
-        param([string]$Path, [hashtable]$Files)
-        $null = New-Item -ItemType Directory -Path $Path -Force
-        Invoke-SampleGit -Path $Path -Arguments @('init', '-q')
-        Invoke-SampleGit -Path $Path -Arguments @('config', 'user.name', 'Test')
-        Invoke-SampleGit -Path $Path -Arguments @('config', 'user.email', 'test@example.com')
-        foreach ($name in $Files.Keys) {
-            [IO.File]::WriteAllText((Join-Path $Path $name), $Files[$name], $script:utf8)
-        }
-    }
-
-    # Run tools/Find-PrivateData.ps1 -History on the repository at $Path in a new Windows
-    # PowerShell; return its exit code and its lines.
-    function Invoke-FindPrivateData {
-        param([string]$Path)
-        $tool = Join-Path $script:repoRoot 'tools\Find-PrivateData.ps1'
-        $lines = @(& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $tool -RepositoryPath $Path -History 2>&1 |
-            ForEach-Object { "$_" })
-        [pscustomobject]@{ ExitCode = $LASTEXITCODE; Lines = $lines }
     }
 }
 
@@ -217,7 +182,7 @@ Describe 'The release zip' {
             'docs/how-it-works.md', 'docs/install-and-update.md', 'docs/reference.md') {
             $script:shipped | Should -Contain $path
         }
-        foreach ($path in 'tools/Compare-StickDryRun.ps1', 'tools/Find-PrivateData.ps1', 'tests/Repo.Tests.ps1', 'CONTRIBUTING.md') {
+        foreach ($path in 'tools/Compare-StickDryRun.ps1', 'tests/Repo.Tests.ps1', 'CONTRIBUTING.md') {
             $script:shipped | Should -Not -Contain $path
         }
     }
@@ -307,7 +272,7 @@ Describe 'Launcher sources' {
         $text | Should -Match ([regex]::Escape('Invoke-PortableVM -LauncherPath $Here -DryRun:$DryRun -AskResume $ask -AskFix $ask'))
     }
 
-    It 'keep the administrator-rights block of the script exactly as phase 9 left it' {
+    It 'keep the administrator-rights block of the script exactly as reviewed, so a change needs a new hash' {
         # The 12 lines from '# --- Administrator rights', joined with LF. The run with administrator
         # rights starts hidden, not minimized, because it watches the VM while it runs.
         $adminBlockSha256 = '59675acfdd0516a114604bdea93e2ff18ead8c96791edbc82a9de25447364964'
@@ -321,7 +286,7 @@ Describe 'Launcher sources' {
         $actual | Should -BeExactly $adminBlockSha256
     }
 
-    It 'start the run with administrator rights hidden, since it watches the VM while it runs (d239)' {
+    It 'start the run with administrator rights hidden, since it watches the VM while it runs' {
         $elevate = (Get-SourceAst -Path $script:launcher).Find({
                 $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Start-Process' -and $args[0].Extent.Text -match 'RunAs'
             }, $true)
@@ -872,147 +837,5 @@ Describe 'Example settings' {
 
     It 'uses the synthetic 5ca1ab1e UUID' {
         [IO.File]::ReadAllText($script:example) | Should -Match "(?m)^    #VirtualBoxVmUuid = '5ca1ab1e-"
-    }
-}
-
-Describe 'Find-PrivateData' -Tag 'WindowsOnly' {
-    BeforeAll {
-        # Find-PrivateData reads every denylist the standard's hooks read; these tests give it an
-        # empty global git configuration and per-user folder, so no list of this PC is read.
-        $script:previousEnv = @{ GIT_CONFIG_GLOBAL = $env:GIT_CONFIG_GLOBAL; XDG_CONFIG_HOME = $env:XDG_CONFIG_HOME; PRIVACY_DENYLIST = $env:PRIVACY_DENYLIST }
-        $script:emptyGlobal = Join-Path $TestDrive 'empty.gitconfig'
-        [IO.File]::WriteAllText($script:emptyGlobal, '')
-        $env:GIT_CONFIG_GLOBAL = $script:emptyGlobal
-        $env:XDG_CONFIG_HOME = Join-Path $TestDrive 'xdg'
-        $env:PRIVACY_DENYLIST = $null
-    }
-
-    AfterAll {
-        foreach ($name in $script:previousEnv.Keys) { Set-Item -Path "env:$name" -Value $script:previousEnv[$name] }
-    }
-
-    It 'reads the lists that git config names in privacy.denylist and the per-user list, as the standard''s hooks do' {
-        $sample = Join-Path $TestDrive 'find-config-list'
-        Initialize-SampleRepository -Path $sample -Files @{ 'configured.txt' = "made by $script:sampleName"; 'peruser.txt' = 'made by Peruser Name' }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        $list = Join-Path $TestDrive 'configured-denylist'
-        [IO.File]::WriteAllText($list, "# a comment`n$script:sampleName`n", $script:utf8)
-        Invoke-SampleGit -Path $sample -Arguments @('config', 'privacy.denylist', ($list -replace '\\', '/'))
-        $null = New-Item -ItemType Directory -Path (Join-Path $env:XDG_CONFIG_HOME 'git-privacy') -Force
-        [IO.File]::WriteAllText((Join-Path $env:XDG_CONFIG_HOME 'git-privacy\denylist'), "Peruser Name`n", $script:utf8)
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 1
-        $text = $result.Lines -join "`n"
-        $text | Should -Match 'is in index: configured\.txt'
-        $text | Should -Match 'is in index: peruser\.txt'
-        $text.Contains($script:sampleName) | Should -BeFalse
-        Remove-Item -LiteralPath (Join-Path $env:XDG_CONFIG_HOME 'git-privacy\denylist')
-    }
-
-    It 'finds a denylisted name outside ASCII in contents, file names, messages and ref names, and never prints it' {
-        $sample = Join-Path $TestDrive 'find-name'
-        Initialize-SampleRepository -Path $sample -Files @{
-            'notes.txt'              = "made by $script:sampleName"
-            "$script:sampleName.txt" = 'nothing private inside'
-        }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        Invoke-SampleGit -Path $sample -Arguments @('commit', '-q', '-m', "note for $script:sampleName")
-        Invoke-SampleGit -Path $sample -Arguments @('branch', "feat/$script:sampleName")
-        [IO.File]::WriteAllText((Join-Path $sample '.git\info\privacy-denylist'), "$script:sampleName`n", $script:utf8)
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 1
-        $text = $result.Lines -join "`n"
-        $text | Should -Match 'is in index: notes\.txt'
-        $text | Should -Match 'is in index path: <value>\.txt'
-        $text | Should -Match 'is in message of commit [0-9a-f]+'
-        $text | Should -Match 'is in a ref name'
-        $text.Contains($script:sampleName) | Should -BeFalse
-    }
-
-    It 'matches a number from the settings only as a whole number, and skips short ones' {
-        $sample = Join-Path $TestDrive 'find-number'
-        Initialize-SampleRepository -Path $sample -Files @{
-            'whole.txt'  = 'size 1234567890 sectors'
-            'longer.txt' = 'id 912345678901 and start 2048'
-        }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        # Written after the add, so the settings file stays untracked, as the real one does.
-        $null = New-Item -ItemType Directory -Path (Join-Path $sample 'Launcher')
-        [IO.File]::WriteAllText((Join-Path $sample 'Launcher\settings.psd1'), '@{ StickSectors = 1234567890; DataPartitionStart = 2048 }', $script:utf8)
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 1
-        $text = $result.Lines -join "`n"
-        $text | Should -Match 'a value of StickSectors is in index: whole\.txt'
-        $text | Should -Not -Match 'longer\.txt'
-        $text | Should -Not -Match 'DataPartitionStart'
-    }
-
-    It 'reads LauncherData\settings.psd1 too, and finds the VM''s and the guest''s names but not the neutral defaults' {
-        $sample = Join-Path $TestDrive 'find-names'
-        Initialize-SampleRepository -Path $sample -Files @{
-            'vm.txt'      = 'started Test Machine today'
-            'guest.txt'   = 'the guest is Sample OS'
-            'neutral.txt' = 'the VM and the guest'
-        }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        $null = New-Item -ItemType Directory -Path (Join-Path $sample 'LauncherData')
-        [IO.File]::WriteAllText((Join-Path $sample 'LauncherData\settings.psd1'), "@{ SchemaVersion = 2; VmDisplayName = 'Test Machine'; GuestName = 'Sample OS' }", $script:utf8)
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 1
-        $text = $result.Lines -join "`n"
-        $text | Should -Match 'a value of VmDisplayName is in index: vm\.txt'
-        $text | Should -Match 'a value of GuestName is in index: guest\.txt'
-        $text | Should -Not -Match 'neutral\.txt'
-
-        [IO.File]::WriteAllText((Join-Path $sample 'LauncherData\settings.psd1'), "@{ SchemaVersion = 2; VmDisplayName = 'the VM'; GuestName = 'the guest' }", $script:utf8)
-        (Invoke-FindPrivateData -Path $sample).ExitCode | Should -Be 0
-    }
-
-    It 'reads a settings file saved as UTF-8 without a byte order mark as UTF-8, so a name outside ASCII is found' {
-        $sample = Join-Path $TestDrive 'find-utf8'
-        Initialize-SampleRepository -Path $sample -Files @{ 'guest.txt' = "the guest is $script:sampleName OS" }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        $null = New-Item -ItemType Directory -Path (Join-Path $sample 'LauncherData')
-        [IO.File]::WriteAllText((Join-Path $sample 'LauncherData\settings.psd1'), "@{ SchemaVersion = 2; GuestName = '$script:sampleName OS' }", $script:utf8)
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 1
-        ($result.Lines -join "`n") | Should -Match 'a value of GuestName is in index: guest\.txt'
-    }
-
-    It 'stops with exit code 2 when -SettingsPath names a file that is not there' {
-        $sample = Join-Path $TestDrive 'find-missing'
-        Initialize-SampleRepository -Path $sample -Files @{ 'a.txt' = 'text' }
-        $tool = Join-Path $script:repoRoot 'tools\Find-PrivateData.ps1'
-        $lines = @(& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $tool -RepositoryPath $sample -SettingsPath (Join-Path $sample 'none.psd1') 2>&1 | ForEach-Object { "$_" })
-        $LASTEXITCODE | Should -Be 2
-        ($lines -join "`n") | Should -Match '-SettingsPath names no file'
-    }
-
-    It 'reads a relative -SettingsPath from PowerShell''s location, not from the process''s folder' {
-        $sample = Join-Path $TestDrive 'find-relative'
-        Initialize-SampleRepository -Path $sample -Files @{ 'guest.txt' = 'the guest is Sample OS' }
-        Invoke-SampleGit -Path $sample -Arguments @('add', '-A')
-        # Written after the add, so the settings file stays untracked.
-        [IO.File]::WriteAllText((Join-Path $sample 's.psd1'), "@{ GuestName = 'Sample OS' }", $script:utf8)
-        $tool = Join-Path $script:repoRoot 'tools\Find-PrivateData.ps1'
-        $command = "Set-Location -LiteralPath '$sample'; & '$tool' -RepositoryPath . -SettingsPath .\s.psd1; exit `$LASTEXITCODE"
-        $lines = @(& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command $command 2>&1 | ForEach-Object { "$_" })
-        $LASTEXITCODE | Should -Be 1
-        ($lines -join "`n") | Should -Match 'a value of GuestName is in index: guest\.txt'
-    }
-
-    It 'runs on its own clone when no -RepositoryPath is given, as pre-push calls it' {
-        $tool = Join-Path $script:repoRoot 'tools\Find-PrivateData.ps1'
-        $null = & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $tool 2>&1
-        # 0 or 1 depend on this clone's settings file and denylist; 2 means the check could not run.
-        $LASTEXITCODE | Should -BeIn @(0, 1)
-    }
-
-    It 'has nothing to look for without a settings file or a denylist' {
-        $sample = Join-Path $TestDrive 'find-nothing'
-        Initialize-SampleRepository -Path $sample -Files @{ 'a.txt' = 'text' }
-        $result = Invoke-FindPrivateData -Path $sample
-        $result.ExitCode | Should -Be 0
-        ($result.Lines -join "`n") | Should -Match 'nothing to look for'
     }
 }

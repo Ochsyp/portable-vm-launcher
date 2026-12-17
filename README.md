@@ -209,11 +209,7 @@ On Windows:
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
 ```
 
-On Linux, with PowerShell 7, where `-Target` is the folder where the Data partition is mounted:
-
-```text
-pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
-```
+On Linux, run the command in [On Linux](#on-linux).
 
 For a stick folder one level below the Data partition's root, add its name to the path. Without
 `-Target` it looks for the stick folder at a drive's root and one level below; on Linux, below
@@ -232,9 +228,9 @@ It ends with one of these lines:
 
 ### Try a start without starting: the dry run
 
-A dry run takes every decision of a real start and logs what would change. It changes no VM file
-and starts nothing, but it adds its lines to the log. It needs administrator rights, so run it from
-an elevated PowerShell. Here the stick folder is the root of `X:`:
+A dry run takes every decision of a real start and logs what would change, without changing a VM
+file or starting anything. Run it from an elevated PowerShell; here the stick folder is the root of
+`X:`. [Dry run](docs/reference.md#dry-run) has the details.
 
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File X:\Launcher\Start-PortableVM.ps1 -DryRun

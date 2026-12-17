@@ -256,8 +256,7 @@ Start the next elevated scratch dry run as a new process. It logs that an earlie
 releasing the lock and that it took the lock over. Then it stops at the missing settings.
 `$k.Dispose()` ends the test.
 
-To compare dry runs by hand, drop the log prefixes, which end at the first two consecutive spaces,
-and the `Timings:` lines.
+To compare dry runs by hand, read them as [Log](reference.md#log) says.
 
 ## Recording results
 

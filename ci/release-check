@@ -4,9 +4,9 @@
 #   ci/release-check --archive FILE --version X.Y.Z
 # The zip must hold what a user needs to deploy and run the launcher, with VERSION equal to the
 # release's version, and none of the files that only a clone's checks use: the tests, the CI and
-# the standard's files (docs/writing.md among them), the analyzer settings,
-# tools\Find-PrivateData.ps1 (it reads the hooks' denylists), and docs/stick-tests.md with
-# tools\Compare-StickDryRun.ps1, the stick checks of a pull request, which need a clone.
+# the standard's files (docs/writing.md among them), the analyzer settings, and
+# docs/stick-tests.md with tools\Compare-StickDryRun.ps1, the stick checks of a pull request,
+# which need a clone.
 # .gitattributes keeps those out with export-ignore; this check fails the build if one comes back.
 # Then it unpacks the zip into an empty folder, with no clone around it, and runs the tools there
 # in PowerShell 7 (pwsh) as a user would: each must load its files and stop at a -Target folder
@@ -77,8 +77,7 @@ done
 for file in "${files[@]}"; do
     case $file in
         .* | */.* | tests/* | ci/* | docs/stick-tests.md | docs/writing.md | CONTRIBUTING.md | \
-            PSScriptAnalyzerSettings.psd1 | tools/Compare-StickDryRun.ps1 | \
-            tools/Find-PrivateData.ps1)
+            PSScriptAnalyzerSettings.psd1 | tools/Compare-StickDryRun.ps1)
             fail "the zip holds $file, which only a clone's checks use" ;;
     esac
 done

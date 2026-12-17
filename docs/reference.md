@@ -99,7 +99,6 @@ tools marked "clone only" are not in the release zip.
 | `tools\Test-StickState.ps1` | The read-only check | 0 when nothing needs attention; 1 when something does; 2 when it cannot run |
 | `tools\Get-StickInventory.ps1` | Lists what the launcher relies on, as yes, no or unknown | 0 after its report; 2 when it cannot run |
 | `tools\Compare-StickDryRun.ps1` (clone only) | The stick check of a pull request | 0 when the check passed; 1 when it refused or failed |
-| `tools\Find-PrivateData.ps1` (clone only) | Looks for private values in the repository | 0 when clean; 1 on a finding; 2 when it cannot run |
 
 `Start VM.cmd` itself returns at once, before the launcher has run. The script that asks for
 administrator rights returns 0 once it has asked, also when the request
@@ -246,8 +245,8 @@ that run's lines start the new `launcher.log`. The launcher deletes no log.
 A stick, a script or a user may rely on these:
 
 - `Start VM.cmd` in the stick folder starts the launcher.
-- `Launcher\Start-PortableVM.ps1 -DryRun` takes a real start's decisions without changing a VM file
-  or starting anything. It writes only its log, and needs administrator rights.
+- `Launcher\Start-PortableVM.ps1 -DryRun` changes no VM file and starts nothing; [Dry run](#dry-run)
+  says the rest.
 - While a start or a dry run runs, the launcher holds the named mutex `Global\PortableVM-Launcher`.
 - Log lines start with the prefix that [Log](#log) describes; the message follows the first two
   consecutive spaces.
