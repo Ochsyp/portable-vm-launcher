@@ -12,11 +12,14 @@ Each version is the GitHub release `vX.Y.Z`.
 - The deploy runs on Linux too, so a stick can be updated without a Windows PC. It keeps its
   checks there, refuses root, and forces the stick folder onto the disk; see
   [The deploy](docs/install-and-update.md#the-deploy). `-MigrateSettings` stays on Windows.
+- The settings tool runs on Linux too, so a new stick can be set up without a Windows PC. It
+  refuses root and the PC's own system disk there; see [Settings](docs/reference.md#settings).
 
 ### Changed
 
 - The README names what the launcher needs on Linux, Linux 5.15 and util-linux 2.38 among them,
-  in place of "a Debian-based Linux", and gives the Linux commands for the update.
+  in place of "a Debian-based Linux". It gives the Linux commands for every step of Set up a stick.
+- The fix for host I/O cache in the README's table of stops works on Linux too.
 - A rename that the deploy makes stops at once when the new name is taken, with that cause, also on
   Linux.
 

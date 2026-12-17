@@ -38,7 +38,7 @@ Keep these rules every time. Breaking one can damage the guest's file system on 
 |---|---|---|
 | System | Windows 10 or 11 with Windows PowerShell 5.1 | A current Linux; see [On Linux](#on-linux) |
 | Hypervisor | VMware Workstation or VirtualBox 7 | VirtualBox 7 |
-| Set up and update | Yes | Update: yes. A new stick's settings: on Windows only |
+| Set up and update | Yes | Yes |
 | Rights | Administrator rights on the PC | The administrator password, once per plug-in |
 | Other | — | See [On Linux](#on-linux) |
 
@@ -71,7 +71,7 @@ without it.
 You start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data partition. The
 deploy puts it there. A deploy on Windows marks it hidden, so Windows' Explorer does not show it.
 Linux cannot set that mark, so Explorer shows the file after a deploy on Linux wrote it. The deploy
-runs on Linux as well; the settings tool runs on Windows only.
+and the settings tool run on Linux as well.
 
 - **Open only the Data partition** in the file manager. A click on another partition of the stick
   in its side pane opens that partition, and a start then stops until it is closed. To close it,
@@ -95,8 +95,7 @@ runs on Linux as well; the settings tool runs on Windows only.
   ```
 
   On Linux it also says which partitions in the VM's part of the stick are open. It says too
-  whether your user may use the stick's disk already, so that the next start asks for no
-  password.
+  whether your user may use the stick's disk already, so the next start asks for no password.
 
 ## Get it
 
@@ -132,8 +131,8 @@ works the same way, and also holds the tests and the stick checks of a pull requ
 
 ## Set up a stick
 
-Run these steps with the stick plugged in. Step 1 runs on Windows only; steps 2 to 5 also run on
-Linux, with the commands under each step.
+Run these steps with the stick plugged in. They run on Windows and on Linux, with the Linux
+commands under each step. On Linux run them in a terminal, as your own user, not with `sudo`.
 
 In the examples `X:\` is the stick folder: the folder that holds, or is to hold, `Launcher` and
 `LauncherData`. It is the Data partition's root, or a folder one level below it. On Linux the
@@ -142,7 +141,7 @@ write `<stick folder>`.
 [Layout on the stick](docs/how-it-works.md#layout-on-the-stick) says what lies where.
 
 **Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
-folder, and a start then gives that disk to the VM. The tools refuse only the PC's own Windows
+folder, and a start then gives that disk to the VM. The tools refuse only the PC's own system
 disk. `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size; on Linux,
 `lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS` shows which disk holds the stick folder.
 
@@ -154,8 +153,11 @@ disk. `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size; 
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
    ```
 
-   [Settings](docs/reference.md#settings) lists every key and the tool's
-   other options.
+   ```bash
+   pwsh -NoProfile -File ./tools/New-StickSettings.ps1 -Target '<stick folder>'
+   ```
+
+   [Settings](docs/reference.md#settings) lists every key and the tool's other options.
 2. **Shut down every VM on the PC.** The deploy refuses while a VM runs.
 3. **Try the deploy first with `-WhatIf`.** It runs every check and says what it would change and
    remove, and changes nothing:
@@ -163,8 +165,6 @@ disk. `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size; 
    ```text
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -WhatIf
    ```
-
-   On Linux, in a terminal, as your own user, not with `sudo`:
 
    ```bash
    pwsh -NoProfile -File ./tools/Deploy-PortableVM.ps1 -Target '<stick folder>' -WhatIf
@@ -270,7 +270,7 @@ common cases:
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | On Windows, close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1 with `-Compare -TurnOnHostIOCache` added. |
+| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | Close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1, on Windows or on Linux, with `-Compare -TurnOnHostIOCache` added. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |

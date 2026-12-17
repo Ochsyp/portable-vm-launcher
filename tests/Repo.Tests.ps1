@@ -316,13 +316,13 @@ Describe 'Launcher sources' {
         @($lines | Where-Object { $_ -like 'Exec=*' }).Count | Should -Be 1
     }
 
-    It 'are described for Linux as they run: the deploy copies Start VM.desktop, and the password window and the read-only check are named' {
+    It 'are described for Linux as they run: the deploy and the settings tool run there, the deploy copies Start VM.desktop, and the password window and the read-only check are named' {
         $readme = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'README.md')).Replace("`r`n", "`n")
         $linux = [regex]::Match($readme, '(?s)\n### On Linux\n(.*?)\n## ').Groups[1].Value
         $linux | Should -Not -BeNullOrEmpty
         $words = ($linux -replace '\s+', ' ')
         foreach ($text in @('PowerShell 7.4 or newer (`pwsh`)', 'Without `pwsh` a double-click on the launcher file shows nothing', 'A deploy on Windows marks it hidden', 'Linux cannot set that mark',
-                'The deploy runs on Linux as well', '"Authenticate" window with Cancel and Authenticate', 'pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>',
+                'The deploy and the settings tool run on Linux as well', '"Authenticate" window with Cancel and Authenticate', 'pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>',
                 'until the stick is unplugged or ejected, or the PC restarts')) {
             $words.Contains($text) | Should -BeTrue -Because $text
         }

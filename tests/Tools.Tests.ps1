@@ -3383,10 +3383,31 @@ Describe 'Test-StickState' -Tag 'WindowsOnly' {
     }
 }
 
-Describe 'New-StickSettings' -Tag 'WindowsOnly' {
+Describe 'New-StickSettings' {
     BeforeAll {
         Get-Module -Name PortableVM | Remove-Module -Force
         Import-Module -Name (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global -DisableNameChecking
+
+        # Make the stand-in PC's stick: the stick folder's partition, Data, is on disk 99, which is
+        # the stick, with the partition style $Style; with -System it holds the running system. On
+        # Windows through the storage cmdlets, on Linux through findmnt's and lsblk's answers.
+        function Use-SetupDisk {
+            param([string]$Style = 'MBR', [switch]$System)
+            if ($script:onWindows) {
+                Mock -ModuleName PortableVM Invoke-PvmGetPartition { [pscustomobject]@{ DiskNumber = 99; Offset = [uint64]2500000 * 512; Size = [uint64]1400000 * 512 } }
+                $disk = "[pscustomobject]@{ Number = 99; PartitionStyle = '$Style'; Signature = [uint32]0x5CA1AB1E; LogicalSectorSize = 512; Size = [uint64]4000000 * 512; IsBoot = `$$System; IsSystem = `$$System }"
+                Mock -ModuleName PortableVM Invoke-PvmGetDisk ([scriptblock]::Create($disk))
+                return
+            }
+            Mock -ModuleName PortableVM Get-PvmLinuxMount { [pscustomobject]@{ Target = '/media/user/STICK'; Source = '/dev/sdz2'; Device = '8:242'; FileSystem = 'ntfs3'; ReadOnly = $false } }
+            $type = if ($Style -eq 'MBR') { 'dos' } else { $Style.ToLowerInvariant() }
+            $root = if ($System) { '"/"' } else { 'null' }
+            $json = '{"name":"sdz","kname":"sdz","path":"/dev/sdz","maj:min":"8:240","type":"disk","pttype":"' + $type + '","ptuuid":"5ca1ab1e","log-sec":512,"size":2048000000,' +
+            '"start":null,"disk-seq":42,"mountpoints":[null],"children":[' +
+            '{"name":"sdz1","kname":"sdz1","path":"/dev/sdz1","maj:min":"8:241","type":"part","start":2048,"size":1000000000,"mountpoints":[' + $root + ']},' +
+            '{"name":"sdz2","kname":"sdz2","path":"/dev/sdz2","maj:min":"8:242","type":"part","start":2500000,"size":716800000,"mountpoints":["/media/user/STICK"]}]}'
+            Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice ([scriptblock]::Create("ConvertFrom-Json -InputObject '$json'"))
+        }
 
         # Write a new stick in $Root: the launcher, both VMs and their disk files, no settings.
         function Initialize-SetupStick {
@@ -3447,9 +3468,10 @@ Describe 'New-StickSettings' -Tag 'WindowsOnly' {
         Initialize-SetupStick -Root $script:setupStick
         $script:settingsPath = Join-Path $script:setupStick 'LauncherData\settings.psd1'
         Mock Write-Host {}
-        # The stand-in PC: the stick folder's partition, Data, is on disk 99, which is the stick.
-        Mock -ModuleName PortableVM Invoke-PvmGetPartition { [pscustomobject]@{ DiskNumber = 99; Offset = [uint64]2500000 * 512; Size = [uint64]1400000 * 512 } }
-        Mock -ModuleName PortableVM Invoke-PvmGetDisk { [pscustomobject]@{ Number = 99; PartitionStyle = 'MBR'; Signature = [uint32]0x5CA1AB1E; LogicalSectorSize = 512; Size = [uint64]4000000 * 512; IsBoot = $false; IsSystem = $false } }
+        Use-SetupDisk
+        # On Linux the tool runs as a normal user.
+        Mock Get-PvmEffectiveUserId { '1000' }
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
     }
 
     It 'writes checked settings for a new stick, which pass the launcher''s check, and prints no value' {
@@ -3537,15 +3559,11 @@ Describe 'New-StickSettings' -Tag 'WindowsOnly' {
             }
             Reason = 'VirtualBox.xml lies in the stick folder itself; VirtualBox''s home must be a folder below it'
         }
-        @{ Case = 'the stick is no MBR disk'; Setup = {
-                Mock -ModuleName PortableVM Invoke-PvmGetDisk { [pscustomobject]@{ Number = 99; PartitionStyle = 'GPT'; Signature = $null; LogicalSectorSize = 512; Size = [uint64]4000000 * 512; IsBoot = $false; IsSystem = $false } }
-            }
+        @{ Case = 'the stick is no MBR disk'; Setup = { Use-SetupDisk -Style 'GPT' }
             Reason = 'the stick is no MBR disk with 512-byte sectors, which the launcher needs'
         }
-        @{ Case = 'the disk is the PC''s Windows disk'; Setup = {
-                Mock -ModuleName PortableVM Invoke-PvmGetDisk { [pscustomobject]@{ Number = 99; PartitionStyle = 'MBR'; Signature = [uint32]0x5CA1AB1E; LogicalSectorSize = 512; Size = [uint64]4000000 * 512; IsBoot = $true; IsSystem = $true } }
-            }
-            Reason = 'the disk the folder is on is this PC''s Windows disk'
+        @{ Case = 'the disk holds the PC''s own system'; Setup = { Use-SetupDisk -System }
+            Reason = $(if ($onWindows) { 'the disk the folder is on is this PC''s Windows disk' } else { 'the disk the folder is on holds this PC''s running Linux system' })
         }
     ) {
         & $Setup
@@ -3644,7 +3662,82 @@ Describe 'New-StickSettings' -Tag 'WindowsOnly' {
         [IO.File]::ReadAllText($script:settingsPath) | Should -BeExactly $script:setupText
     }
 
-    It 'runs as a script and exits with the result''s code' {
+    It 'keeps the runs of -Compare below LOCALAPPDATA on Windows' -Tag 'WindowsOnly' {
+        Get-SetupOutputRoot | Should -BeExactly (Join-Path $env:LOCALAPPDATA 'PortableVM\setup')
+    }
+
+    Context 'on Linux' -Tag 'LinuxOnly' {
+        BeforeEach { $script:previousState = $env:XDG_STATE_HOME }
+        AfterEach { $env:XDG_STATE_HOME = $script:previousState }
+
+        It 'refuses to run <Case>, before it reads the stick, and writes nothing' -ForEach @(
+            @{ Case = 'as root'; Uid = '0'; Reason = 'the tool runs as root; run it as your own user, so that the files it writes are yours' }
+            @{ Case = 'for a user it cannot tell'; Uid = ''; Reason = 'the tool cannot tell which user runs it' }
+        ) {
+            Mock Get-PvmEffectiveUserId { $Uid }
+            $before = Get-SetupTree -Root $script:setupStick
+            $result = Invoke-SetupCheck
+            $result.ExitCode | Should -Be 1 -Because ($result.Lines -join "`n")
+            $result.Lines[-1] | Should -BeExactly "RESULT: NOT WRITTEN - $Reason"
+            Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
+            Should -Invoke -ModuleName PortableVM Get-PvmLinuxMount -Times 0 -Exactly
+        }
+
+        It 'stops and writes nothing when <Case>' -ForEach @(
+            @{ Case = 'the stick folder is on no disk that Linux mounted'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxMount { $null } }
+                Reason = 'the stick folder is not on a partition of a disk that Linux mounted'
+            }
+            @{ Case = 'Linux cannot say which disk the folder is on'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice { throw 'lsblk failed.' } }
+                Reason = 'Linux did not say which disk the folder is on; the tool needs Linux 5.15 and util-linux 2.38 or newer'
+            }
+            @{ Case = 'the launcher stops with a cause'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice { throw (Get-PvmStopException -Message 'The program lsblk failed. Nothing was started.') } }
+                Reason = 'Linux did not say which disk the folder is on: The program lsblk failed.'
+            }
+        ) {
+            & $Setup
+            $before = Get-SetupTree -Root $script:setupStick
+            $result = Invoke-SetupCheck
+            $result.ExitCode | Should -Be 2 -Because ($result.Lines -join "`n")
+            $result.Lines[-1] | Should -BeExactly "RESULT: FAILED - $Reason"
+            Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
+        }
+
+        It 'refuses a read-only Data partition when it would write, and compares there: <Case>' -ForEach @(
+            @{ Case = 'a new settings file'; Compare = $false; More = @{}; Code = 1 }
+            @{ Case = '-TurnOnHostIOCache'; Compare = $true; More = @{ TurnOnHostIOCache = $true }; Code = 1 }
+            @{ Case = '-Compare alone'; Compare = $true; More = @{}; Code = 0 }
+        ) {
+            Mock -ModuleName PortableVM Get-PvmLinuxMount { [pscustomobject]@{ Target = '/media/user/STICK'; Source = '/dev/sdz2'; Device = '8:242'; FileSystem = 'ntfs3'; ReadOnly = $true } }
+            if ($Compare) { Write-TestFile -Path $script:settingsPath -Text $script:setupText }
+            $before = Get-SetupTree -Root $script:setupStick
+            $result = Invoke-SetupCheck -Compare:$Compare -More $More
+            $result.ExitCode | Should -Be $Code -Because ($result.Lines -join "`n")
+            if ($Code) { $result.Lines[-1] | Should -BeLike 'RESULT: NOT WRITTEN - Linux opened the stick''s Data partition read-only;*' }
+            else { $result.Lines[-1] | Should -BeLike 'RESULT: SAME*' }
+            Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
+        }
+
+        It 'keeps the runs of -Compare below <Case>' -ForEach @(
+            @{ Case = 'XDG_STATE_HOME'; State = 'state home'; Below = 'state home' }
+            @{ Case = '~/.local/state without XDG_STATE_HOME'; State = ''; Below = '' }
+            @{ Case = '~/.local/state when XDG_STATE_HOME is not absolute'; State = 'relative/state'; Below = '' }
+        ) {
+            $env:XDG_STATE_HOME = if ($State -and $Below) { Join-Path $TestDrive $State } else { $State }
+            $expected = if ($Below) { Join-Path (Join-Path $TestDrive $Below) 'PortableVM/setup' } else { Join-Path $HOME '.local/state/PortableVM/setup' }
+            Get-SetupOutputRoot | Should -BeExactly $expected
+        }
+
+        It 'writes the run of -Compare below XDG_STATE_HOME when no -OutputRoot is given' {
+            $env:XDG_STATE_HOME = Join-Path $TestDrive 'state'
+            Write-TestFile -Path $script:settingsPath -Text $script:setupText
+            $script:setupOut = ''
+            $result = Invoke-SetupCheck -Compare
+            $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+            [IO.File]::ReadAllText((Join-Path $TestDrive 'state/PortableVM/setup/20261127-093000/settings.psd1')) | Should -BeExactly $script:setupText
+        }
+    }
+
+    It 'runs as a script and exits with the result''s code' -Tag 'WindowsOnly' {
         $lines = @(& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File (Join-Path $script:repoRoot 'tools\New-StickSettings.ps1') -Target (Join-Path $TestDrive 'no such folder') -Compare 2>&1 | ForEach-Object { "$_" })
         $LASTEXITCODE | Should -Be 2
         $lines[-1] | Should -BeExactly 'RESULT: FAILED - the -Target folder does not exist'

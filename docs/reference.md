@@ -24,28 +24,40 @@ them.
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
 ```
 
+On Linux, in a terminal, as your own user:
+
+```bash
+pwsh -NoProfile -File ./tools/New-StickSettings.ps1 -Target '<stick folder>'
+```
+
 - It reads the stick's identity as the launcher checks it, and finds the one `.vmx`, `.vbox` and
   `VirtualBox.xml` below the stick folder. When there are more, name them with `-VMwareVmx`,
   `-VirtualBoxVbox` and `-VirtualBoxHome`.
 - It writes the file only when there is none, and only when each VM file attaches one raw disk on
   the stick. It never replaces a settings file.
-- It needs no administrator rights, and prints key names, never values.
+- It needs no administrator rights, and prints key names, never values. On Linux it refuses to run
+  as root, since the files it writes would then be root's.
+- It refuses a folder on the PC's own system disk. On Linux it also refuses a Data partition that
+  Linux opened read-only, unless `-Compare` alone writes nothing on the stick.
 - Without `-Target` it takes the one folder with a `Launcher` folder at a drive's root or one level
-  below. So a new stick without a launcher needs `-Target`.
+  below. On Linux it looks below `/media` and `/run/media`. So a new stick without a launcher needs
+  `-Target`.
 
 Its options:
 
 | Option | What it does |
 |---|---|
-| `-Compare` | Writes no settings on the stick. Names the keys that differ from the stick's settings, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. |
+| `-Compare` | Writes no settings on the stick. Names the keys that differ from the stick's settings, and keeps the file it would write on the PC, in the folder below. |
 | `-TurnOnHostIOCache` | Switches host I/O cache on for the VirtualBox controller that holds the stick's disk. See below. |
 
 On a stick that has settings, give `-Compare`: without it the tool stops at the settings file
-there.
+there. `-Compare` keeps its file below `%LOCALAPPDATA%\PortableVM\setup` on Windows. On Linux it
+keeps it below `~/.local/state/PortableVM/setup`, or below `$XDG_STATE_HOME/PortableVM/setup` when
+that is set.
 
 The tool also says whether host I/O cache is on for that controller. `-TurnOnHostIOCache` changes
 that one setting in the `.vbox`, with copies below `LauncherData\backups`. It does so only while
-VirtualBox is closed and the VM has no saved state or snapshots.
+VirtualBox is closed and the VM has no saved state or snapshots, on Windows and on Linux alike.
 
 Its last line is `RESULT: WRITTEN`, `SAME`, `DIFFERENT`, `NOT WRITTEN - <why>` or
 `FAILED - <why>`.
