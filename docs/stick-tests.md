@@ -186,13 +186,18 @@ again, so there the dry run would not be busy. `$m.ReleaseMutex(); $m.Dispose()`
 
 What the scratch copy should show:
 
+- Answering No to the administrator prompt shows the warning. The scratch log holds the request
+  line, then a `STOPPED:` line with `Error detail:` lines, all under one process ID.
+- Answering Yes: after the request line, the elevated run logs its start, the stop at the missing
+  settings, `Timings:` and `----- End: exit code 1 -----`, under another process ID.
 - While the lock is held, the scratch script from a normal PowerShell shows the busy message
   without an administrator prompt and exits with 1. An elevated scratch dry run stops as busy.
 - After the release, the dry run stops at the missing settings again.
 - A scratch dry run from a normal PowerShell stops with "A dry run needs administrator rights" and
   exit code 1, without an administrator prompt.
 - With the scratch `launcher.log` set read-only, an elevated scratch dry run stops with "The
-  launcher cannot write its log ..." and exit code 1, and the file stays unchanged.
+  launcher cannot write its log ..." and exit code 1, and the file stays unchanged. Then clear the
+  read-only attribute again.
 
 To test a lock that a run left behind, keep a handle without taking it, in an elevated PowerShell:
 
@@ -207,8 +212,8 @@ outer PowerShell from expanding the `$` names:
 powershell -NoProfile -Command '$m = [System.Threading.Mutex]::new($false, ''Global\PortableVM-Launcher''); $null = $m.WaitOne(0)'
 ```
 
-The next elevated scratch dry run logs that an earlier run ended without releasing the lock and
-that it took the lock over, then stops at the missing settings. `$k.Dispose()` ends the test.
+Start the next elevated scratch dry run as a new process. It logs that an earlier run ended
+without releasing the lock and that it took the lock over. Then it stops at the missing settings. `$k.Dispose()` ends the test.
 
 To compare dry runs by hand, drop the log prefixes, which end at the first two consecutive spaces,
 and the `Timings:` lines.

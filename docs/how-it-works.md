@@ -35,7 +35,7 @@ The paths in this table start from the stick folder:
 | `Launcher\Start-PortableVM.ps1` | The script that `Start VM.cmd` starts |
 | `Launcher\PortableVM.psm1` | The launcher's checks and start steps |
 | `Launcher\VERSION`, `Launcher\SHA256SUMS` | The deployed version and the hashes of its code, written by the deploy |
-| `LauncherData\settings.psd1` | Your settings |
+| `LauncherData\settings.psd1` | Your settings, written by the settings tool or copied from `examples\settings.example.psd1` |
 | `LauncherData\logs\launcher.log` | The log of every run; full or older logs are kept beside it as `launcher-<date>-<time>.log` |
 | `LauncherData\backups\` | Copies of the files the launcher rewrites, at their paths below the stick folder; see [Safe writes and copies](#safe-writes-and-copies) |
 | `LauncherData\backups\legacy\` | What `-MigrateSettings` moved there: the old settings file and the copies an older launcher kept beside the VM files |
@@ -131,7 +131,7 @@ With `VmSizing = 'Auto'`, the default, the launcher sizes the VM to the PC in th
 | | Auto gives | Limits |
 |---|---|---|
 | CPUs | all but one core, or all but two threads | 2 to `VmMaxCpus` (default 8) |
-| Memory | half the PC's memory, leaving the PC at least 6 GB | 4 to `VmMaxMemoryGB` (default 16) GB |
+| Memory | half the PC's memory, and no more than leaves the PC 6 GB | 4 to `VmMaxMemoryGB` (default 16) GB; the 4 GB floor wins on a small PC |
 
 - It writes the `.vmx` or the `.vbox` only when the size differs, with copies as for any rewrite.
   It logs `VM size: <before> -> <after>`, or `VM size OK`.

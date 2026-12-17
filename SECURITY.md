@@ -77,16 +77,11 @@ The tests mock every read of the PC. `tests\Repo.Tests.ps1` also checks the sour
 | every source | call a Storage command that reads, and no CIM or WMI method |
 | the inventory tool | call nothing that writes |
 | the module | write files through its safe write or move the log aside, and delete only the copies that safe write makes |
-| the deploy tool | write files through that safe write |
+| the deploy tool | write files through that safe write, and delete only the earlier launcher copy that [Install and update](docs/install-and-update.md) describes |
+| the stick-check tool, `tools\Compare-StickDryRun.ps1` | change the stick only through the deploy tool and, with `-AlsoVirtualBox`, the safe write of the settings |
 | the read-only check, `tools\Test-StickState.ps1` | read: it writes, moves, deletes and starts nothing |
 
-Two more limits hold by design:
-
-- The deploy tool deletes only the earlier launcher copy that
-  [Install and update](docs/install-and-update.md) describes.
-- The stick-check tool, `tools\Compare-StickDryRun.ps1`, changes the stick only through the deploy
-  tool and, with `-AlsoVirtualBox`, the safe write of the settings. It writes its own files only
-  below its output folder on the PC.
+The stick-check tool writes its own files only below its output folder on the PC.
 
 <!-- standard:begin automated-checks -->
 ## Automated checks

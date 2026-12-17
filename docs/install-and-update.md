@@ -42,8 +42,9 @@ flowchart TD
    without a `Launcher` folder, it then installs the launcher.
 2. Otherwise it builds the new launcher in `Launcher.new`, and checks every copy against the
    release before it changes anything.
-3. The old `Launcher` becomes `Launcher.previous`. An older launcher `.cmd` in the stick folder
-   moves in there too, and `Start VM.cmd` takes its place.
+3. The old `Launcher.previous` becomes `Launcher.previous.remove`, and the old `Launcher` becomes
+   `Launcher.previous`. The launcher `.cmd` in the stick folder, `Start VM.cmd` or an older one,
+   moves in there too, and the new `Start VM.cmd` takes its place.
 4. The new launcher takes the place of `Launcher`.
 5. It removes the launcher copy that the new `Launcher.previous` replaced, and writes
    `Start VM.desktop`.
@@ -73,8 +74,8 @@ Each of these stops the deploy before its first change, with a message that says
 - settings that do not pass the launcher's checks;
 - a `Launcher.previous` that holds anything else, such as the old settings after a migration; the
   message says what to move away;
-- a changed `Launcher` while a `Launcher.previous` exists, because that `Launcher` would become the
-  only way back;
+- a `Launcher` whose files no longer match its `SHA256SUMS`, while a `Launcher.previous` exists:
+  after the deploy, that changed copy would be the only way back;
 - a `Start VM.desktop` that does not start the launcher, that is a folder, a link or read-only, or a
   copy that a write of it left;
 - a `<file>.pvm-tmp` or `<file>.pvm-old` that a write left; the message names the step to take;
@@ -90,26 +91,29 @@ Two more cases:
 
 ## Go back to the previous launcher
 
-Going back reaches one version: the one in `Launcher.previous`. **Shut down the VM first.** Then,
-in the stick folder:
+Going back reaches one version: the one in `Launcher.previous`. Before you start:
+
+- **Shut down the VM.**
+- **Check that the older launcher takes your settings.** A launcher older than 1.0.0 may refuse the
+  VM's size settings or `ProtectBootArea`, or need `VMwareDisk`, `VirtualBoxDisk` and
+  `VirtualBoxVmUuid`. Change the settings first.
+
+Then, in the stick folder:
 
 1. Rename `Launcher` to `Launcher.bad`. Avoid `Launcher.new` and `Launcher.previous.remove`: the
    deploy treats those as its own.
 2. Rename `Launcher.previous` to `Launcher`.
-3. Move the old `.cmd` from it back to the stick folder, if it holds one. `Start VM.cmd` can stay.
+3. Move the launcher `.cmd` that the restored `Launcher` holds to the stick folder, over the one
+   there. A deploy put it there, and the next deploy stops while `Launcher` holds it.
 
-After a migration, `Launcher.previous` still holds the old settings file, so the old launcher finds
-it. For an older version, deploy an older release, or that commit of a clone.
-
-**An older launcher may refuse your settings,** so change them before you go back to one. A
-launcher older than 1.0.0 may refuse the VM's size settings or `ProtectBootArea`, or need
-`VMwareDisk`, `VirtualBoxDisk` and `VirtualBoxVmUuid`.
+After a migration, the restored `Launcher` still holds the old settings file, so the old launcher
+finds it. For an older version, deploy an older release, or that commit of a clone.
 
 ## Move the settings of an old launcher
 
 Early launchers, all older than 1.0.0, keep their settings in `Launcher\settings.psd1`. A stick
 whose settings are still there needs one deploy with `-MigrateSettings`. It refuses while a `Launcher.previous` exists: move that folder
-off the stick first, to a folder on the PC. **Then try it with `-WhatIf`,** which prints the plan
+off the stick first, to a folder on the PC, and keep it until the migration is done. **Then try it with `-WhatIf`,** which prints the plan
 and changes nothing:
 
 ```text
@@ -138,7 +142,6 @@ The code swap comes last, so the old launcher works until then.
   left, also a log or copy that the old launcher wrote in between. When the two settings files
   differ by then, it names the settings that differ and asks you to make the files agree first.
 - **If it stops later,** do what its message says; the new launcher is in place by then.
-- **To undo a migration that stopped before the code swap,** renaming `LauncherData` puts the stick
-  back only when the migration moved nothing yet. After that, the log and the copies it moved are
-  in `LauncherData\logs` and `LauncherData\backups\legacy`, the descriptor copies disarmed, and you
-  move them back by hand.
+- **To undo a migration that stopped before the code swap:** if it moved nothing yet, rename
+  `LauncherData`. If it moved something, also move the log from `LauncherData\logs` and the copies
+  from `LauncherData\backups\legacy` back by hand. The descriptor copies there are disarmed.

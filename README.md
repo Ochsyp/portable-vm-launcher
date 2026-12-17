@@ -114,7 +114,7 @@ and 3, and no unblock is needed.
 With the GitHub CLI, `gh attestation verify <zip> --repo Ochsyp/portable-vm-launcher` also shows
 that GitHub Actions built the zip from this repository.
 
-The commands below run from the top of the unpacked folder. A clone of this repository works the
+The commands below run in the folder that holds `README.md` and `tools`. A clone of this repository works the
 same way, and also holds the tests and the stick checks of a pull request.
 
 ## Set up a stick
@@ -125,8 +125,8 @@ root, or a folder one level below it; [Layout on the stick](docs/how-it-works.md
 says what lies where.
 
 **Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
-folder, and a start then gives that whole disk to the VM. The tools refuse only the PC's own
-Windows disk.
+folder, and a start then gives that disk to the VM. The tools refuse only the PC's own Windows
+disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size.
 
 1. **Write the settings.** The settings tool reads the stick's identity and the VM's files, and
    writes `LauncherData\settings.psd1`. It needs no administrator rights:
@@ -135,8 +135,8 @@ Windows disk.
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
    ```
 
-   On a stick that already has settings, add `-Compare`: it writes nothing on the stick and names
-   the keys that differ. [Settings](docs/reference.md#settings) lists every key and the tool's
+   On a stick that already has settings, add `-Compare`: it writes no settings on the stick and
+   names the keys that differ. [Settings](docs/reference.md#settings) lists every key and the tool's
    other options.
 2. **Shut down every VM on the PC.** The deploy refuses while a VM runs.
 3. **Try the deploy first with `-WhatIf`.** It runs every check and says what it would change and
@@ -168,7 +168,8 @@ how to go back to the previous launcher.
 - **Linux:** double-click `Start VM.desktop` in the stick folder, as your own user.
 
 With `Hypervisor = 'Auto'`, the default, the launcher resumes a saved VM in the program that saved
-it; otherwise it takes VMware Workstation if the PC has it, else VirtualBox. It runs once at a
+it. Otherwise it takes VMware Workstation if the PC has it and the VM has a `.vmx`, else
+VirtualBox; on Linux it is always VirtualBox. It runs once at a
 time on a PC: a second double-click says that another run is in progress.
 
 ```mermaid
@@ -251,12 +252,12 @@ common cases:
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off | Turn it on with the settings tool's `-TurnOnHostIOCache`; see [Settings](docs/reference.md#settings). |
+| A stop because host I/O cache is off | Close VirtualBox, then run the settings tool with `-Compare -TurnOnHostIOCache`. The VM must have no saved state or snapshots. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | With `Hypervisor = 'Auto'`, a start resumes a saved VM in the program that saved it. |
 | A stop because both programs hold a saved state | The message says which is newer. Discard the other in its own program. |
 | A stop for too little memory | The PC would keep less than 2 GB with the VM running. Use a PC with more memory; see [The VM's size](docs/how-it-works.md#the-vms-size). |
-| A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out. While a VM runs, that process is the watch: leave it running. |
+| A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out; the next run then takes the lock. While a VM runs, that process is the watch: leave it running. |
 
 A run that waits for an answer to its resume question keeps the lock too: answer the question.
 The log, `LauncherData\logs\launcher.log`, records every run; [Log](docs/reference.md#log) says
