@@ -302,12 +302,20 @@ function Invoke-StickSetup {
             $location = Get-PvmStickLocation -LauncherPath $launcher -Root $Target
             if ($location) { $stick = Get-PvmStickDevice -Location $location -Names @{ VM = $null; Guest = $null } }
         } catch {
-            $reason = if ($linux) { 'Linux did not say which disk the folder is on; the tool needs Linux 5.15 and util-linux 2.38 or newer' } else { 'Windows did not say which disk the folder is on' }
+            # The launcher's own stop on Linux names the cause, such as a program that is missing.
+            $stop = if ($linux) { Get-PvmStopMessage -ErrorRecord $_ }
+            $reason = if ($stop) { "Linux did not say which disk the folder is on: $($stop -replace '\s*Nothing was started\.\s*\z', '')" }
+            elseif ($linux) { 'Linux did not say which disk the folder is on; the tool needs Linux 5.15 and util-linux 2.38 or newer' }
+            else { 'Windows did not say which disk the folder is on' }
             throw (ConvertTo-CompareStop -Reason $reason)
         }
         if (-not $location) {
             $reason = if ($linux) { 'the stick folder is not on a partition of a disk that Linux mounted' } else { 'the tool finds the stick''s disk only by a drive letter on Windows' }
             throw (ConvertTo-CompareStop -Reason $reason)
+        }
+        # Linux opens the Data partition read-only after Windows left it unclean; a write would fail.
+        if ($location.ReadOnly -and (-not $Compare -or $TurnOnHostIOCache)) {
+            throw (ConvertTo-SetupRefusal -Reason 'Linux opened the stick''s Data partition read-only; plug the stick into a Windows PC, wait until Windows has opened it, eject it there, then run the tool again')
         }
         $disk = $stick.Disk
         if ($disk.PartitionStyle -ne 'MBR' -or $disk.LogicalSectorSize -ne 512) { throw (ConvertTo-SetupRefusal -Reason 'the stick is no MBR disk with 512-byte sectors, which the launcher needs') }

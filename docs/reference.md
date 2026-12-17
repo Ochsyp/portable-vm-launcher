@@ -37,7 +37,8 @@ pwsh -NoProfile -File ./tools/New-StickSettings.ps1 -Target '<stick folder>'
   the stick. It never replaces a settings file.
 - It needs no administrator rights, and prints key names, never values. On Linux it refuses to run
   as root, since the files it writes would then be root's.
-- It refuses a folder on the PC's own system disk.
+- It refuses a folder on the PC's own system disk. On Linux it also refuses a Data partition that
+  Linux opened read-only, unless `-Compare` alone writes nothing on the stick.
 - Without `-Target` it takes the one folder with a `Launcher` folder at a drive's root or one level
   below. On Linux it looks below `/media` and `/run/media`. So a new stick without a launcher needs
   `-Target`.

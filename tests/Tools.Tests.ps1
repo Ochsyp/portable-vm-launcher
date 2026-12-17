@@ -3687,8 +3687,11 @@ Describe 'New-StickSettings' {
             @{ Case = 'the stick folder is on no disk that Linux mounted'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxMount { $null } }
                 Reason = 'the stick folder is not on a partition of a disk that Linux mounted'
             }
-            @{ Case = 'Linux cannot say which disk the folder is on'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice { throw (Get-PvmStopException -Message 'lsblk failed.') } }
+            @{ Case = 'Linux cannot say which disk the folder is on'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice { throw 'lsblk failed.' } }
                 Reason = 'Linux did not say which disk the folder is on; the tool needs Linux 5.15 and util-linux 2.38 or newer'
+            }
+            @{ Case = 'the launcher stops with a cause'; Setup = { Mock -ModuleName PortableVM Get-PvmLinuxBlockDevice { throw (Get-PvmStopException -Message 'The program lsblk failed. Nothing was started.') } }
+                Reason = 'Linux did not say which disk the folder is on: The program lsblk failed.'
             }
         ) {
             & $Setup
@@ -3696,6 +3699,21 @@ Describe 'New-StickSettings' {
             $result = Invoke-SetupCheck
             $result.ExitCode | Should -Be 2 -Because ($result.Lines -join "`n")
             $result.Lines[-1] | Should -BeExactly "RESULT: FAILED - $Reason"
+            Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
+        }
+
+        It 'refuses a read-only Data partition when it would write, and compares there: <Case>' -ForEach @(
+            @{ Case = 'a new settings file'; Compare = $false; More = @{}; Code = 1 }
+            @{ Case = '-TurnOnHostIOCache'; Compare = $true; More = @{ TurnOnHostIOCache = $true }; Code = 1 }
+            @{ Case = '-Compare alone'; Compare = $true; More = @{}; Code = 0 }
+        ) {
+            Mock -ModuleName PortableVM Get-PvmLinuxMount { [pscustomobject]@{ Target = '/media/user/STICK'; Source = '/dev/sdz2'; Device = '8:242'; FileSystem = 'ntfs3'; ReadOnly = $true } }
+            if ($Compare) { Write-TestFile -Path $script:settingsPath -Text $script:setupText }
+            $before = Get-SetupTree -Root $script:setupStick
+            $result = Invoke-SetupCheck -Compare:$Compare -More $More
+            $result.ExitCode | Should -Be $Code -Because ($result.Lines -join "`n")
+            if ($Code) { $result.Lines[-1] | Should -BeLike 'RESULT: NOT WRITTEN - Linux opened the stick''s Data partition read-only;*' }
+            else { $result.Lines[-1] | Should -BeLike 'RESULT: SAME*' }
             Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
         }
 
