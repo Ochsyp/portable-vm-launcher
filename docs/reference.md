@@ -99,7 +99,6 @@ tools marked "clone only" are not in the release zip.
 | `tools\Test-StickState.ps1` | The read-only check | 0 when nothing needs attention; 1 when something does; 2 when it cannot run |
 | `tools\Get-StickInventory.ps1` | Lists what the launcher relies on, as yes, no or unknown | 0 after its report; 2 when it cannot run |
 | `tools\Compare-StickDryRun.ps1` (clone only) | The stick check of a pull request | 0 when the check passed; 1 when it refused or failed |
-| `tools\Find-PrivateData.ps1` (clone only) | Looks for private values in the repository | 0 when clean; 1 on a finding; 2 when it cannot run |
 
 `Start VM.cmd` itself returns at once, before the launcher has run. The script that asks for
 administrator rights returns 0 once it has asked, also when the request

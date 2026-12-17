@@ -28,4 +28,3 @@
 /PSScriptAnalyzerSettings.psd1 export-ignore
 /docs/stick-tests.md export-ignore
 /tools/Compare-StickDryRun.ps1 export-ignore
-/tools/Find-PrivateData.ps1 export-ignore

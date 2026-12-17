@@ -189,13 +189,6 @@ Some tags limit where a test runs:
   else. The tests refuse to run outside GitHub Actions.
 - `LinuxOnly` tests read the running Linux, so they run only on Linux; in CI that is `ci/system`.
 
-`tools\Find-PrivateData.ps1 -History` looks for the values of the real settings file and the
-denylists in git's index and the whole history. Run it by hand now and then, and before a release:
-
-```text
-powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Find-PrivateData.ps1 -History
-```
-
 ## Test data
 
 Never commit any of these; keep copies of a stick's files outside the repository:
@@ -205,8 +198,8 @@ Never commit any of these; keep copies of a stick's files outside the repository
 - a `LauncherData` folder or anything from one;
 - any value read from a real disk or VM.
 
-A copy of a stick's `LauncherData\settings.psd1` in the clone is gitignored and only feeds
-`tools\Find-PrivateData.ps1`.
+A `Launcher` or `LauncherData` folder in the clone is gitignored, so a copy of a stick's files there
+is never committed.
 
 Examples and fixtures use made-up values. The config turns on the `base`, `disk` and `vm` packs,
 with no exemption and no accepted finding. So:
@@ -293,7 +286,7 @@ name, version, tag and commit.
 |---|---|
 | holds | the launcher (`src/`, `Start VM.cmd`, `Start VM.desktop`), the other tools, the example settings and the documents |
 | leaves out, as the standard's development files | `.github/`, `.githooks/`, `ci/`, `tests/`, `CONTRIBUTING.md`, `docs/writing.md`, and the editor and git files |
-| leaves out, as this repository's clone-only files | `PSScriptAnalyzerSettings.psd1`, `docs/stick-tests.md`, `tools\Compare-StickDryRun.ps1` and `tools\Find-PrivateData.ps1` |
+| leaves out, as this repository's clone-only files | `PSScriptAnalyzerSettings.psd1`, `docs/stick-tests.md`, and `tools\Compare-StickDryRun.ps1` |
 
 `.gitattributes` marks the left-out files `export-ignore`. `ci/release-check` fails the build when
 the zip:

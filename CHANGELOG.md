@@ -16,6 +16,12 @@ Each version is the GitHub release `vX.Y.Z`.
   Comments, test names and the documents no longer use internal planning names, say no fact
   twice, and the check commands in CONTRIBUTING stop at the first failure.
 
+### Removed
+
+- `tools\Find-PrivateData.ps1`, which looked for the stick's settings values in the repository.
+  The commit hook's privacy scan and its denylists cover those values, except the guest system's
+  name, which is too common a word to deny.
+
 ### Fixed
 
 - On Linux the launcher reads the stick's identity again after the administrator password. A stick
