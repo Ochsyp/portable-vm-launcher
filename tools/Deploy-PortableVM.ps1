@@ -6,6 +6,9 @@
 # below means either. -Target is the folder on the stick's Data partition that holds the
 # Launcher and LauncherData folders, for example X:\. Run it in Windows PowerShell 5.1:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\
+# or on Linux in PowerShell 7, as your own user, with -Target the stick folder where the Data
+# partition is mounted:
+#   pwsh -NoProfile -File ./tools/Deploy-PortableVM.ps1 -Target /media/<user>/<stick>
 # The launcher's code lives in Launcher, which each deploy replaces as a whole; the settings, the
 # log and the launcher's backups live in LauncherData, which a deploy leaves alone. A deploy needs
 # a LauncherData\settings.psd1 that passes the clone's settings checks. Without a Launcher folder
@@ -19,7 +22,8 @@
 # stops the deploy before its first change.
 #
 # Last, it keeps "Start VM.desktop", the launcher file for Linux, at -Target equal to the clone's
-# and marked hidden, so that Windows' Explorer does not show it. It writes the file only when it
+# and, on Windows, marked hidden, so that Windows' Explorer does not show it. Linux cannot set
+# that mark, so a deploy there leaves it as it is. It writes the file only when it
 # is missing or differs, since a Linux file manager asks to trust it again after each change, and
 # it never moves it into Launcher.previous: the file starts whichever launcher is in Launcher. A
 # deploy of the commit that Launcher holds already does only this step when the file needs it.
@@ -34,14 +38,18 @@
 # each descriptor copy names a disarmed device instead of a raw disk. The code swap comes last, so
 # the old launcher works until then, and the same command finishes a migration that stopped.
 #
-# It refuses, changing nothing, while a VM runs on this PC, when the settings fail the checks, when
+# On Linux, once the deploy changed the stick, it forces the stick folder onto the disk (sync -f),
+# also when it stopped part way, so that the stick can be ejected and unplugged.
+#
+# It refuses, changing nothing, while a VM runs on this PC, on Linux when it runs as root, when
+# the settings fail the checks, when
 # Launcher.new, "Start VM.cmd.new" or LauncherData.new is left from an earlier deploy, when
 # Launcher.previous, or the Launcher that would replace it, is not its own unchanged copy, when
 # Launcher holds file for file the commit it would write and "Start VM.desktop" is the clone's,
 # when a .cmd at -Target is in the way, or when a "Start VM.desktop" there does not start the
 # launcher, is a folder, a link or read-only, or has copies beside it from a write that did not
 # finish.
-# A migration also refuses while Launcher.previous exists, an old settings file without a byte
+# A migration runs on Windows only, and also refuses while Launcher.previous exists, an old settings file without a byte
 # order mark whose values read differently as UTF-8 and as ANSI, and, when it resumes, two settings
 # files that differ. A deploy cut off in the swap leaves Launcher.previous.remove: the next one
 # finishes its removal, or stops and names the renames to do. It deletes nothing else, changes no
@@ -118,12 +126,44 @@ function Get-DeployVersion {
     'unknown'
 }
 
-# Return the names of the VM processes, VMware's or VirtualBox's, that run on this PC.
+# Return the names of the VM processes, VMware's or VirtualBox's, that run on this PC. On Linux
+# they are the processes of every user with the names the launcher's module knows
+# (Get-PvmVirtualBoxVmName), and vmware-vmx and its builds; the module must be imported.
 function Get-DeployVmProcess {
     [CmdletBinding()]
     [OutputType([string])]
     param()
-    Get-CimInstance -ClassName Win32_Process -Filter $VmProcessFilter | ForEach-Object { $_.Name }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        return (Get-CimInstance -ClassName Win32_Process -Filter $VmProcessFilter | ForEach-Object { $_.Name })
+    }
+    $names = @(Get-PvmVirtualBoxVmName)
+    Get-Process | Where-Object { $_.ProcessName -like 'vmware-vmx*' -or $names -ccontains $_.ProcessName } | ForEach-Object { $_.ProcessName }
+}
+
+# Return the effective user ID of this process on Linux (Get-PvmEffectiveUserId), or '' when it
+# cannot be read; the module must be imported. Tests mock this.
+function Get-DeployUserId {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    Get-PvmEffectiveUserId
+}
+
+# Return whether this PC runs Windows; else the deploy runs as on Linux. Tests mock this.
+function Test-DeployWindows {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+    [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+}
+
+# Force the stick folder $Target onto the disk on Linux (Sync-PvmFolder), so that a renamed or
+# removed folder is not lost when the stick is unplugged; elsewhere it does nothing. Tests mock this.
+function Sync-DeployTarget {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Target)
+    if (Test-DeployWindows) { return }
+    Sync-PvmFolder -Folder $Target -Code SyncAfter
 }
 
 # Return the SHA-256 hash of the file $Path in lowercase hex. It hashes with .NET, since
@@ -153,8 +193,8 @@ function Find-DeployLauncherCmd {
 }
 
 # Return the step that keeps "Start VM.desktop" in the folder $Target equal to the clone's file
-# $Source and hidden: Step 'Write' when there is none, 'Replace' when it differs, 'Hide' when
-# only its Hidden mark is missing, or 'None'; and Current, the bytes it holds, which a replacing
+# $Source and, on Windows, hidden: Step 'Write' when there is none, 'Replace' when it differs,
+# 'Hide' when only its Hidden mark is missing on Windows, or 'None'; and Current, the bytes it holds, which a replacing
 # write must still find. Throws, before the deploy changes anything, at one that does not start
 # the launcher, that is a folder, a link or read-only, or that a write cut off left copies beside.
 function Get-DeployDesktopStep {
@@ -181,14 +221,14 @@ function Get-DeployDesktopStep {
         throw "'$DesktopName' at the target does not start the launcher. Move it away first."
     }
     $step = if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { 'Replace' }
-    elseif (-not $attributes.HasFlag([IO.FileAttributes]::Hidden)) { 'Hide' }
+    elseif ((Test-DeployWindows) -and -not $attributes.HasFlag([IO.FileAttributes]::Hidden)) { 'Hide' }
     else { 'None' }
     [pscustomobject]@{ Step = $step; Current = $current }
 }
 
 # Take the step $Desktop (Get-DeployDesktopStep) for "Start VM.desktop" in the folder $Target:
-# write the clone's file $Source through the safe write, check it against the clone, and mark it
-# hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
+# write the clone's file $Source through the safe write, check it against the clone, and on
+# Windows mark it hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
 # file stays beside it, hidden as it was, since it could not be removed, as when a program held it
 # longer than the safe write waits.
 function Write-DeployDesktopFile {
@@ -206,7 +246,7 @@ function Write-DeployDesktopFile {
     if ($Desktop.Step -eq 'Write') { $null = Write-PvmFile -Path $path -Bytes $bytes }
     elseif ($Desktop.Step -eq 'Replace') { $left = Write-PvmFile -Path $path -Bytes $bytes -Expected $Desktop.Current }
     if ((Get-DeployHash -Path $path) -cne (Get-DeployHash -Path $Source)) { throw "The copy of $DesktopName does not match the clone." }
-    [IO.File]::SetAttributes($path, ([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden))
+    if (Test-DeployWindows) { [IO.File]::SetAttributes($path, ([IO.File]::GetAttributes($path) -bor [IO.FileAttributes]::Hidden)) }
     # A copy that a program still held when the safe write gave up may have gone since.
     [bool]$left -and (Test-DeployEntry -Path $left)
 }
@@ -225,7 +265,7 @@ function Invoke-DeployDesktopStep {
     )
     try { $Result.DesktopOldStays = Write-DeployDesktopFile -Target $Target -Source $Source -Desktop $Desktop }
     catch {
-        throw ("The launcher $Version is in place, but '$DesktopName', which starts it on Linux, could not be written or marked hidden. " +
+        throw ("The launcher $Version is in place, but '$DesktopName', which starts it on Linux, could not be written$(if (Test-DeployWindows) { ' or marked hidden' }). " +
             "Run the same command again, or copy the clone's '$DesktopName' to the stick's root by hand. $(Format-DeployCause -ErrorRecord $_)")
     }
 }
@@ -258,6 +298,8 @@ function Rename-DeployItem {
     # .NET reads a relative path from the process's folder, not from PowerShell's.
     $full = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path)
     $destination = Join-Path ([IO.Path]::GetDirectoryName($full)) $NewName
+    # Linux gives no error code that names a taken name, and trying again cannot help.
+    if (Test-DeployEntry -Path $destination) { throw [IO.IOException]::new('Cannot create a file when that file already exists.', [int]0x800700B7) }
     for ($attempt = 1; ; $attempt++) {
         try {
             [IO.Directory]::Move($full, $destination)
@@ -906,6 +948,14 @@ function Invoke-PvmDeploy {
         throw '-VmDisplayName and -GuestName go only with -MigrateSettings, which writes them into the new LauncherData\settings.psd1. Where that file is there already, set VmDisplayName and GuestName in it.'
     }
     Import-DeployModule -RepositoryPath $RepositoryPath
+    if (-not (Test-DeployWindows)) {
+        # As root, the new files would be root's, and the launcher, which runs as the user, could
+        # not replace them at the next deploy or write beside them.
+        $uid = Get-DeployUserId
+        if ($uid -eq '0') { throw 'Run the deploy as your own user, not as root: the launcher''s files would then be root''s, and the next deploy could not replace them. Nothing was changed.' }
+        if ($uid -cnotmatch '\A[1-9][0-9]*\z') { throw 'The deploy cannot tell which user runs it, so nothing was changed.' }
+        if ($MigrateSettings) { throw 'A migration with -MigrateSettings runs on Windows only. Nothing was changed.' }
+    }
     $running = @(Get-DeployVmProcess)
     if ($running.Count -gt 0) { throw "A VM runs on this PC ($($running -join ', ')). Shut the guest down first." }
 
@@ -1221,6 +1271,38 @@ function Invoke-PvmDeploy {
 }
 
 
+# Run the deploy (Invoke-PvmDeploy) with the parameters $Deploy, -WhatIf when $PlanOnly, -Confirm
+# when $Ask, and return its result. On Linux, once it may have changed the stick, the stick
+# folder is forced onto the disk (Sync-DeployTarget): after a deploy that applied, and after one
+# that stopped part way, where a sync that fails too adds nothing to the message. A -WhatIf run
+# changes nothing, so it syncs nothing.
+function Invoke-DeployAndSync {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Deploy,
+        [bool]$PlanOnly,
+        [bool]$Ask
+    )
+    try { $done = Invoke-PvmDeploy @Deploy -WhatIf:$PlanOnly -Confirm:$Ask }
+    catch {
+        $failure = $_
+        if (-not $PlanOnly) {
+            try { Sync-DeployTarget -Target $Deploy.Target }
+            catch { Write-Verbose "The stick folder was not forced onto the disk: $($_.Exception.Message)" }
+        }
+        throw $failure
+    }
+    if (-not $PlanOnly -and $done.Applied) {
+        try { Sync-DeployTarget -Target $Deploy.Target }
+        catch {
+            Write-Verbose $_.Exception.Message
+            throw "The launcher $($done.Version) is in place, but Linux did not confirm that it is on the stick. Eject the stick in the file manager before you unplug it, which writes what is left."
+        }
+    }
+    $done
+}
+
 # Return the report lines for the deploy result $Result (Invoke-PvmDeploy): what was deployed, or
 # would be under -WhatIf, and what a migration moved. They name no file from the stick.
 function Format-DeployReport {
@@ -1229,6 +1311,7 @@ function Format-DeployReport {
     param([Parameter(Mandatory)][pscustomobject]$Result)
     $done = $Result.Applied
     $moved = if ($done) { 'moved' } else { 'to move' }
+    $hidden = if (Test-DeployWindows) { ', hidden on Windows' } else { '' }
     if ($Result.Mode -eq 'Finish') {
         "Launcher already holds $($Result.Version); $(if ($done) { 'finished' } else { 'would finish' }) the removal that an earlier deploy left."
     } elseif ($Result.Mode -eq 'Desktop') {
@@ -1259,12 +1342,12 @@ function Format-DeployReport {
         "the older launcher copy stays in Launcher.previous.remove: $($Result.RemovalProblem). Check what it holds, then move it away before the next deploy."
     }
     switch ($Result.Desktop) {
-        'Write' { "Start VM.desktop $(if ($done) { 'written' } else { 'would be written' }) at the stick's root, hidden on Windows." }
-        'Replace' { "Start VM.desktop $(if ($done) { 'replaced' } else { 'would be replaced' }) with the clone's, hidden on Windows." }
+        'Write' { "Start VM.desktop $(if ($done) { 'written' } else { 'would be written' }) at the stick's root$hidden." }
+        'Replace' { "Start VM.desktop $(if ($done) { 'replaced' } else { 'would be replaced' }) with the clone's$hidden." }
         'Hide' { "Start VM.desktop $(if ($done) { 'marked' } else { 'would be marked' }) hidden on Windows; its content is the clone's." }
     }
     if ($Result.DesktopOldStays) {
-        "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy."
+        "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old'$(if (Test-DeployWindows) { ', a hidden file' }), since it could not be removed. Remove that file before the next deploy."
     }
 }
 
@@ -1284,9 +1367,9 @@ if ($MyInvocation.InvocationName -ne '.') {
         $confirm = $PSBoundParameters.ContainsKey('Confirm') -and [bool]$PSBoundParameters['Confirm']
         $WhatIfPreference = $false
         $ConfirmPreference = 'High'
-        Import-Module -Name CimCmdlets
+        if (Test-DeployWindows) { Import-Module -Name CimCmdlets }
         $deploy = @{ RepositoryPath = (Split-Path $PSScriptRoot -Parent); Target = $Target; MigrateSettings = $MigrateSettings; VmDisplayName = $VmDisplayName; GuestName = $GuestName }
-        $done = Invoke-PvmDeploy @deploy -WhatIf:$whatIf -Confirm:$confirm
+        $done = Invoke-DeployAndSync -Deploy $deploy -PlanOnly $whatIf -Ask $confirm
         foreach ($line in Format-DeployReport -Result $done) { Write-Output "Deploy-PortableVM: $line" }
         exit 0
     } catch {

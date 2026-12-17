@@ -7,6 +7,19 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- The deploy runs on Linux too, so a stick can be updated without a Windows PC. It keeps its
+  checks there, refuses root, and forces the stick folder onto the disk; see
+  [The deploy](docs/install-and-update.md#the-deploy). `-MigrateSettings` stays on Windows.
+
+### Changed
+
+- The README names what the launcher needs on Linux, Linux 5.15 and util-linux 2.38 among them,
+  in place of "a Debian-based Linux", and gives the Linux commands for the update.
+- A rename that the deploy makes stops at once when the new name is taken, with that cause, also on
+  Linux.
+
 ## [1.0.2] - 2026-12-17
 
 A small release. On Linux a start now checks the stick again after the administrator password,
