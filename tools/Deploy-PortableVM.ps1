@@ -23,10 +23,10 @@
 #
 # Last, it keeps "Start VM.desktop", the launcher file for Linux, at -Target equal to the clone's
 # and, on Windows, marked hidden, so that Windows' Explorer does not show it. Linux cannot set
-# that mark, so a deploy there leaves it as it is. It writes the file only when it
-# is missing or differs, since a Linux file manager asks to trust it again after each change, and
-# it never moves it into Launcher.previous: the file starts whichever launcher is in Launcher. A
-# deploy of the commit that Launcher holds already does only this step when the file needs it.
+# that mark, so a deploy there leaves it as it is. It writes the file only when it is missing or
+# differs, since a Linux file manager asks to trust it again after each change, and it never moves
+# it into Launcher.previous: the file starts whichever launcher is in Launcher. A deploy of the
+# commit that Launcher holds already does only this step when the file needs it.
 #
 # A stick that keeps its settings in Launcher\settings.psd1 (schema 1) needs one run with
 # -MigrateSettings. It checks everything first and prints its plan. Then it writes
@@ -41,24 +41,23 @@
 # On Linux, once the deploy changed the stick, it forces the stick folder onto the disk (sync -f),
 # also when it stopped part way, so that the stick can be ejected and unplugged.
 #
-# It refuses, changing nothing, while a VM runs on this PC, on Linux when it runs as root, when
-# the settings fail the checks, when
-# Launcher.new, "Start VM.cmd.new" or LauncherData.new is left from an earlier deploy, when
-# Launcher.previous, or the Launcher that would replace it, is not its own unchanged copy, when
-# Launcher holds file for file the commit it would write and "Start VM.desktop" is the clone's,
-# when a .cmd at -Target is in the way, or when a "Start VM.desktop" there does not start the
-# launcher, is a folder, a link or read-only, or has copies beside it from a write that did not
-# finish.
-# A migration runs on Windows only, and also refuses while Launcher.previous exists, an old settings file without a byte
-# order mark whose values read differently as UTF-8 and as ANSI, and, when it resumes, two settings
-# files that differ. A deploy cut off in the swap leaves Launcher.previous.remove: the next one
-# finishes its removal, or stops and names the renames to do. It deletes nothing else, changes no
-# VM file, and its messages name no full path, so that no folder name from the stick or above the
-# clone shows: of an error from Windows or PowerShell, which can quote one, it prints only the
-# cause, and -Verbose shows the message and the copies a migration moves. PowerShell's own errors
-# about the command line, such as an unknown parameter, come before the script runs and name its
-# path. When a step fails it says what is left to fix by hand.
-# -WhatIf runs the checks and prints the plan only. Exits 0 when done, 1 when it refused or failed.
+# It refuses, changing nothing, while a VM runs on this PC, on Linux when it runs as root, when the
+# settings fail the checks, when Launcher.new, "Start VM.cmd.new" or LauncherData.new is left from
+# an earlier deploy, when Launcher.previous, or the Launcher that would replace it, is not its own
+# unchanged copy, when Launcher holds file for file the commit it would write and "Start VM.desktop"
+# is the clone's, when a .cmd at -Target is in the way, or when a "Start VM.desktop" there does not
+# start the launcher, is a folder, a link or read-only, or has copies beside it from a write that
+# did not finish.
+# A migration runs on Windows only, and also refuses while Launcher.previous exists, an old settings
+# file without a byte order mark whose values read differently as UTF-8 and as ANSI, and, when it
+# resumes, two settings files that differ. A deploy cut off in the swap leaves
+# Launcher.previous.remove: the next one finishes its removal, or stops and names the renames to do.
+# It deletes nothing else, changes no VM file, and its messages name no full path, so that no folder
+# name from the stick or above the clone shows: of an error from Windows or PowerShell, which can
+# quote one, it prints only the cause, and -Verbose shows the message and the copies a migration
+# moves. PowerShell's own errors about the command line, such as an unknown parameter, come before
+# the script runs and name its path. When a step fails it says what is left to fix by hand. -WhatIf
+# runs the checks and prints the plan only. Exits 0 when done, 1 when it refused or failed.
 
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -127,8 +126,9 @@ function Get-DeployVersion {
 }
 
 # Return the names of the VM processes, VMware's or VirtualBox's, that run on this PC. On Linux
-# they are the processes of every user with the names the launcher's module knows
-# (Get-PvmVirtualBoxVmName), and vmware-vmx and its builds; the module must be imported.
+# they are the processes of every user that /proc shows, with the names the launcher's module
+# knows (Get-PvmVirtualBoxVmName), and vmware-vmx and its builds; as in the launcher, a process
+# that has ended and only waits to be removed does not count. The module must be imported.
 function Get-DeployVmProcess {
     [CmdletBinding()]
     [OutputType([string])]
@@ -137,7 +137,9 @@ function Get-DeployVmProcess {
         return (Get-CimInstance -ClassName Win32_Process -Filter $VmProcessFilter | ForEach-Object { $_.Name })
     }
     $names = @(Get-PvmVirtualBoxVmName)
-    Get-Process | Where-Object { $_.ProcessName -like 'vmware-vmx*' -or $names -ccontains $_.ProcessName } | ForEach-Object { $_.ProcessName }
+    # A process that ends while the list is read is no error.
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'vmware-vmx*' -or $names -ccontains $_.ProcessName } |
+        Where-Object { (Get-PvmLinuxProcessState -Id $_.Id) -ne 'Gone' } | ForEach-Object { $_.ProcessName }
 }
 
 # Return the effective user ID of this process on Linux (Get-PvmEffectiveUserId), or '' when it
@@ -158,7 +160,8 @@ function Test-DeployWindows {
 }
 
 # Force the stick folder $Target onto the disk on Linux (Sync-PvmFolder), so that a renamed or
-# removed folder is not lost when the stick is unplugged; elsewhere it does nothing. Tests mock this.
+# removed folder is not lost when the stick is unplugged; elsewhere it does nothing. Tests mock
+# this.
 function Sync-DeployTarget {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Target)
@@ -194,9 +197,10 @@ function Find-DeployLauncherCmd {
 
 # Return the step that keeps "Start VM.desktop" in the folder $Target equal to the clone's file
 # $Source and, on Windows, hidden: Step 'Write' when there is none, 'Replace' when it differs,
-# 'Hide' when only its Hidden mark is missing on Windows, or 'None'; and Current, the bytes it holds, which a replacing
-# write must still find. Throws, before the deploy changes anything, at one that does not start
-# the launcher, that is a folder, a link or read-only, or that a write cut off left copies beside.
+# 'Hide' when only its Hidden mark is missing on Windows, or 'None'; and Current, the bytes it
+# holds, which a replacing write must still find. Throws, before the deploy changes anything, at one
+# that does not start the launcher, that is a folder, a link or read-only, or that a write cut off
+# left copies beside.
 function Get-DeployDesktopStep {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -226,9 +230,9 @@ function Get-DeployDesktopStep {
     [pscustomobject]@{ Step = $step; Current = $current }
 }
 
-# Take the step $Desktop (Get-DeployDesktopStep) for "Start VM.desktop" in the folder $Target:
-# write the clone's file $Source through the safe write, check it against the clone, and on
-# Windows mark it hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
+# Take the step $Desktop (Get-DeployDesktopStep) for "Start VM.desktop" in the folder $Target: write
+# the clone's file $Source through the safe write, check it against the clone, and on Windows mark
+# it hidden, which is the one attribute the tool sets. Returns whether the old version of a replaced
 # file stays beside it, hidden as it was, since it could not be removed, as when a program held it
 # longer than the safe write waits.
 function Write-DeployDesktopFile {

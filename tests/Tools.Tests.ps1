@@ -1575,13 +1575,24 @@ Describe 'Get-DeployVmProcess' {
     It 'finds the VM processes of every user on Linux, by the names the launcher knows' -Tag 'LinuxOnly' {
         Get-Module -Name PortableVM | Remove-Module -Force
         Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        $script:id = 100
         Mock Get-Process {
             foreach ($name in 'bash', 'VirtualBox', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless', 'VBoxSDL', 'vmware-vmx', 'vmware-vmx-debug', 'virtualboxvm') {
-                [pscustomobject]@{ ProcessName = $name }
+                [pscustomobject]@{ ProcessName = $name; Id = ++$script:id }
             }
         }
+        Mock Get-PvmLinuxProcessState { 'Other' }
         @(Get-DeployVmProcess) | Should -BeExactly @('VirtualBoxVM', 'VBoxHeadless', 'VBoxSDL', 'vmware-vmx', 'vmware-vmx-debug')
         Should -Invoke -CommandName Get-Process -Times 1 -Exactly
+    }
+
+    It 'leaves out on Linux a VM process that has ended and only waits to be removed' -Tag 'LinuxOnly' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'VirtualBoxVM'; Id = 7 }; [pscustomobject]@{ ProcessName = 'VBoxHeadless'; Id = 8 } }
+        Mock Get-PvmLinuxProcessState { 'Gone' } -ParameterFilter { $Id -eq 7 }
+        Mock Get-PvmLinuxProcessState { 'Own' }
+        @(Get-DeployVmProcess) | Should -BeExactly @('VBoxHeadless')
     }
 
     It 'finds nothing on Linux when no VM runs' -Tag 'LinuxOnly' {
@@ -1693,6 +1704,8 @@ Describe 'Invoke-DeployAndSync' {
 
 Describe 'Sync-DeployTarget' {
     It 'does nothing on Windows' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
         Mock Test-DeployWindows { $true }
         Mock Sync-PvmFolder { throw 'reached' }
         { Sync-DeployTarget -Target 'stick' } | Should -Not -Throw
