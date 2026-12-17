@@ -9,19 +9,34 @@ What the deploy does on the stick, what stops it, and how to go back. The README
 - [Move the settings of an old launcher](#move-the-settings-of-an-old-launcher)
 
 In the examples, `X:\` is the stick folder: the folder that holds `Launcher` and `LauncherData`.
+On Linux it is the folder where the stick's Data partition is mounted.
 
 ## The deploy
 
 `tools\Deploy-PortableVM.ps1` copies the launcher from the unpacked release, or a clone, to the
-stick. It runs on Windows only, and always needs `-Target`. **Shut down every VM on the PC first,**
-and try it with `-WhatIf`, which runs the checks only and says what it would remove:
+stick. It runs on Windows and on Linux, and always needs `-Target`. **Shut down every VM on the PC
+first,** and try it with `-WhatIf`, which runs the checks only and says what it would remove:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -WhatIf
 ```
 
+On Linux, run it in PowerShell 7 as your own user:
+
+```bash
+pwsh -NoProfile -File ./tools/Deploy-PortableVM.ps1 -Target '<stick folder>' -WhatIf
+```
+
 Then run the same line without `-WhatIf`. It needs a `LauncherData\settings.psd1` that passes the
 launcher's checks.
+
+On Linux the deploy also:
+
+- refuses to run as root, as with `sudo`: the launcher's files would then be root's;
+- looks for running VMs among the processes of every user;
+- forces the stick folder onto the disk when it is done, also when it stopped part way. Eject the
+  stick in the file manager before you unplug it all the same;
+- leaves the hidden mark of `Start VM.desktop` as it is, since Linux cannot set it.
 
 ```mermaid
 flowchart TD
@@ -59,7 +74,7 @@ What it keeps and deletes:
 - It never touches `LauncherData`, the VM files or any other folder.
 
 **`Start VM.desktop`.** Last, the deploy writes the launcher file for Linux in the stick folder when
-it is missing or differs from the release's, and marks it hidden. An equal file it leaves as it is,
+it is missing or differs from the release's, and on Windows marks it hidden. An equal file it leaves as it is,
 so the file manager on Linux keeps trusting it. The file never moves into `Launcher.previous`: it
 starts whichever launcher `Launcher` holds. If that last write fails, the new launcher is in place
 and the message says so.
@@ -100,7 +115,7 @@ Going back reaches one version: the one in `Launcher.previous`. Before you start
   VM's size settings or `ProtectBootArea`, or need `VMwareDisk`, `VirtualBoxDisk` and
   `VirtualBoxVmUuid`. Change the settings first.
 
-Then, in the stick folder:
+Then, in the stick folder, in the file manager or with `mv` on Linux:
 
 1. Rename `Launcher` to `Launcher.bad`. Avoid `Launcher.new` and `Launcher.previous.remove`: the
    deploy treats those as its own.
@@ -120,8 +135,10 @@ there. A later deploy asks you to move that file away; a copy stays in
 ## Move the settings of an old launcher
 
 Early launchers, all older than 1.0.0, keep their settings in `Launcher\settings.psd1`. A stick
-whose settings are still there needs one deploy with `-MigrateSettings`. It refuses while a
-`Launcher.previous` exists: move that folder off the stick first, to a folder on the PC. It holds a
+whose settings are still there needs one deploy with `-MigrateSettings`. It runs on Windows only,
+since the old file may be in Windows' ANSI code page.
+
+The migration refuses while a `Launcher.previous` exists: move that folder off the stick first, to a folder on the PC. It holds a
 launcher older than the one the migration keeps, so delete it once the new launcher works. **Then
 try it with `-WhatIf`,** which prints the plan and changes nothing:
 

@@ -36,9 +36,9 @@ Keep these rules every time. Breaking one can damage the guest's file system on 
 
 | | Windows | Linux |
 |---|---|---|
-| System | Windows 10 or 11 with Windows PowerShell 5.1 | A Debian-based Linux |
+| System | Windows 10 or 11 with Windows PowerShell 5.1 | A current Linux; see [On Linux](#on-linux) |
 | Hypervisor | VMware Workstation or VirtualBox 7 | VirtualBox 7 |
-| Set up and update | Yes | No: the settings tool and the deploy run on Windows only |
+| Set up and update | Yes | Update: yes. A new stick's settings: on Windows only |
 | Rights | Administrator rights on the PC | The administrator password, once per plug-in |
 | Other | — | See [On Linux](#on-linux) |
 
@@ -58,14 +58,20 @@ guide for creating the VM on the stick yet.
 
 ### On Linux
 
-A Debian-based Linux with VirtualBox 7, PowerShell 7.4 or newer (`pwsh`), polkit (`pkexec` and the
-desktop's password window), `setfacl` (package `acl`), and zenity or xmessage for the messages.
+Any distribution works that has:
+
+- Linux 5.15 or newer and util-linux 2.38 or newer;
+- VirtualBox 7 and PowerShell 7.4 or newer (`pwsh`);
+- polkit (`pkexec` and the desktop's password window) and `setfacl` (package `acl`);
+- zenity or xmessage for the messages.
+
 Without `pwsh` a double-click on the launcher file shows nothing, since no message can be shown
 without it.
 
 You start the VM with `Start VM.desktop`, beside `Start VM.cmd` on the stick's Data partition. The
-deploy puts it there and marks it hidden, so Windows' Explorer does not show it; the Linux file
-manager still does. The deploy itself runs on Windows only.
+deploy puts it there. A deploy on Windows marks it hidden, so Windows' Explorer does not show it.
+Linux cannot set that mark, so Explorer shows the file after a deploy on Linux wrote it. The deploy
+runs on Linux as well; the settings tool runs on Windows only.
 
 - **Open only the Data partition** in the file manager. A click on another partition of the stick
   in its side pane opens that partition, and a start then stops until it is closed. To close it,
@@ -126,14 +132,19 @@ works the same way, and also holds the tests and the stick checks of a pull requ
 
 ## Set up a stick
 
-Run these steps on Windows, with the stick plugged in. In the examples `X:\` is the stick folder:
-the folder that holds, or is to hold, `Launcher` and `LauncherData`. It is the Data partition's
-root, or a folder one level below it.
+Run these steps with the stick plugged in. Step 1 runs on Windows only; steps 2 to 5 also run on
+Linux, with the commands under each step.
+
+In the examples `X:\` is the stick folder: the folder that holds, or is to hold, `Launcher` and
+`LauncherData`. It is the Data partition's root, or a folder one level below it. On Linux the
+Data partition is mounted below `/media/<user>` or `/run/media/<user>`, and the Linux examples
+write `<stick folder>`.
 [Layout on the stick](docs/how-it-works.md#layout-on-the-stick) says what lies where.
 
 **Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
 folder, and a start then gives that disk to the VM. The tools refuse only the PC's own Windows
-disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size.
+disk. `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size; on Linux,
+`lsblk -o NAME,SIZE,MODEL,MOUNTPOINTS` shows which disk holds the stick folder.
 
 1. **Write the settings.** The settings tool reads the stick's identity and the VM's files, and
    writes `LauncherData\settings.psd1`. It needs no administrator rights. On a stick that already
@@ -153,6 +164,12 @@ disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's 
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\ -WhatIf
    ```
 
+   On Linux, in a terminal, as your own user, not with `sudo`:
+
+   ```bash
+   pwsh -NoProfile -File ./tools/Deploy-PortableVM.ps1 -Target '<stick folder>' -WhatIf
+   ```
+
 4. **Deploy.** Run the same line without `-WhatIf`. It copies the launcher to the stick, checks
    every copy, and keeps the launcher it replaces as `Launcher.previous`:
 
@@ -170,7 +187,9 @@ the stick. Start the VM once through the launcher in each program, and shut the 
 the VirtualBox start on a PC with both programs, set `Hypervisor = 'VirtualBox'` in the settings,
 and set it back afterwards. Then check again.
 
-To update the launcher later, unpack the new release and repeat steps 2 to 5.
+To update the launcher later, unpack the new release and repeat steps 2 to 5, on Windows or on
+Linux; the settings stay as they are. On Linux, eject the stick in the file manager before you
+unplug it.
 [Install and update](docs/install-and-update.md) says what the deploy keeps, what stops it, and
 how to go back to the previous launcher.
 
@@ -251,7 +270,7 @@ common cases:
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | On a Windows PC, also for a Linux user: close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1 with `-Compare -TurnOnHostIOCache` added. |
+| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | On Windows, close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1 with `-Compare -TurnOnHostIOCache` added. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |

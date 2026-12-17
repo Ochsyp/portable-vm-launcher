@@ -112,6 +112,39 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         ($result.Lines -join "`n") | Should -Not -Match ([regex]::Escape($Mount))
     }
 
+    It 'takes a deploy from the clone as the normal user, which -WhatIf leaves as it was: <Kind>' -ForEach @($script:sticks | Where-Object { $_.Kind -ne 'ext4-readonly' }) {
+        # A folder of its own, so that the other tests' files stay as they are. The deploy reads no
+        # disk, so where on the mount it runs makes no difference.
+        $target = Join-Path $Mount 'deploy'
+        $null = New-Item -ItemType Directory -Path (Join-Path $target 'LauncherData') -Force
+        $settings = @('@{', '    SchemaVersion = 2', "    Hypervisor = 'Auto'", "    VMwareView = 'Window'", '    HideDataPartition = $false',
+            "    StickMbrSignature = '5CA1AB1E'", '    StickSectors = 131072', '    VmSectors = 126976', '    DataPartitionStart = 34816',
+            "    VirtualBoxVmUuid = '5ca1ab1e-0000-4000-8000-000000000001'", "    VirtualBoxHome = 'VirtualBox'",
+            "    VirtualBoxVbox = 'VirtualBox\Test VM\Test VM.vbox'", "    VirtualBoxDisk = 'VirtualBox\Test VM\stick.vmdk'",
+            "    VMwareVmx = 'VMware\Test VM.vmx'", "    VMwareDisk = 'VMware\stick.vmdk'", '}', '') -join "`r`n"
+        [IO.File]::WriteAllText((Join-Path $target 'LauncherData/settings.psd1'), $settings, (New-Object System.Text.UTF8Encoding $false))
+        $tool = Join-Path $script:repoRoot 'tools/Deploy-PortableVM.ps1'
+        $tree = { @(Get-ChildItem -LiteralPath $target -Recurse -Force | Sort-Object FullName | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { (Get-FileHash -LiteralPath $_.FullName).Hash })" }) }
+        $before = & $tree
+        $planned = @(& pwsh -NoProfile -File $tool -Target $target -WhatIf 2>&1)
+        $LASTEXITCODE | Should -Be 0 -Because ($planned -join "`n")
+        & $tree | Should -BeExactly $before
+        $done = @(& pwsh -NoProfile -File $tool -Target $target 2>&1)
+        $LASTEXITCODE | Should -Be 0 -Because ($done -join "`n")
+        @(Get-ChildItem -LiteralPath (Join-Path $target 'Launcher') -Name | Sort-Object) | Should -BeExactly @('PortableVM.psm1', 'SHA256SUMS', 'Start-PortableVM.ps1', 'VERSION')
+        foreach ($name in 'Start VM.cmd', 'Start VM.desktop') {
+            (Get-FileHash -LiteralPath (Join-Path $target $name)).Hash | Should -BeExactly (Get-FileHash -LiteralPath (Join-Path $script:repoRoot $name)).Hash
+        }
+        (Get-FileHash -LiteralPath (Join-Path $target 'Launcher/PortableVM.psm1')).Hash | Should -BeExactly (Get-FileHash -LiteralPath (Join-Path $script:repoRoot 'src/PortableVM.psm1')).Hash
+        [IO.File]::ReadAllText((Join-Path $target 'LauncherData/settings.psd1')) | Should -BeExactly $settings
+        # The files are the user's, so the launcher, which runs as the user, can replace them.
+        (& stat -c '%u' -- (Join-Path $target 'Launcher/VERSION')) | Should -Be (& id -u)
+        # The same commit again changes nothing.
+        $again = @(& pwsh -NoProfile -File $tool -Target $target 2>&1)
+        $LASTEXITCODE | Should -Be 1
+        ($again -join "`n") | Should -Match 'file for file the commit this deploy would write, so nothing was changed'
+    }
+
     It 'refuses a write on a read-only mount and says why' {
         $mount = (@(Get-Content -LiteralPath $env:PVM_LOOP_DISK | Where-Object { $_ -like "ext4-readonly`t*" })[0] -split "`t")[1]
         $thrown = try { $null = Write-PvmFile -Path (Join-Path $mount 'a.vmdk') -Bytes ([byte[]](1)) } catch { $_ }

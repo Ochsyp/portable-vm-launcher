@@ -30,7 +30,7 @@ The paths in this table start from the stick folder:
 | Path | What it is |
 |---|---|
 | `Start VM.cmd` | The launcher to double-click on Windows |
-| `Start VM.desktop` | The launcher file for Linux, hidden on Windows |
+| `Start VM.desktop` | The launcher file for Linux, hidden on Windows after a deploy there |
 | `Launcher\` | The launcher's code, which each deploy replaces as a whole; no run writes here |
 | `Launcher\Start-PortableVM.ps1` | The script that `Start VM.cmd` starts |
 | `Launcher\PortableVM.psm1` | The launcher's checks and start steps |

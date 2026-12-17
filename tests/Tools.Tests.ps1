@@ -4,8 +4,16 @@
 # functions that read the PC (processes, git, disks, registry) are mocked. The deploy tool imports
 # the clone's src\PortableVM.psm1, so the fake clone holds a copy of the real module.
 
+BeforeDiscovery {
+    # Some cases differ on Linux, where the deploy sets no hidden mark and takes no migration.
+    $script:onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+}
+
 BeforeAll {
     $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    $script:onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    # The end of a report line on Start VM.desktop, which only Windows marks hidden.
+    $script:hiddenNote = if ($script:onWindows) { ', hidden on Windows' } else { '' }
     $script:utf8 = New-Object System.Text.UTF8Encoding $false
     # A made-up name with letters outside ASCII that Windows-1252 holds too.
     $script:sampleName = 'K' + [char]0x00E9 + 'l' + [char]0x00F8 + 'n' + [char]0x00EF
@@ -14,6 +22,20 @@ BeforeAll {
     . (Join-Path $script:repoRoot 'tools\Compare-StickDryRun.ps1')
     . (Join-Path $script:repoRoot 'tools\Test-StickState.ps1')
     . (Join-Path $script:repoRoot 'tools\New-StickSettings.ps1')
+    # The deploy runs as an ordinary user here.
+    Mock Get-DeployUserId { '1000' }
+    $script:importDeployModule = ${function:Import-DeployModule}
+
+    # Load the fake clone's module once, as the deploy would, and keep it loaded through the
+    # deploy, so that mocks in it hold: on Linux each safe write forces its folder onto the disk
+    # through programs of the PC (Sync-PvmFolder), which a test must not reach.
+    function Use-TestDeployModule {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
+        Mock Import-DeployModule {}
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
+    }
 
     # Return the system's ANSI code page, read from the registry: the encoding of old settings
     # files, which Windows PowerShell 5.1 calls Default.
@@ -142,7 +164,7 @@ AfterAll {
     Remove-Module PortableVM -ErrorAction SilentlyContinue
 }
 
-Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
+Describe 'Deploy-PortableVM' {
     BeforeEach {
         Initialize-TestClone
         $script:target = Join-Path $TestDrive 'target'
@@ -156,6 +178,7 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
         Add-TestDesktop -Root $script:target
         Mock Get-DeployVmProcess { @() }
         Mock Get-DeployVersion { 'v0.0.0-test' }
+        Use-TestDeployModule
     }
 
     It 'swaps in the new launcher, leaves LauncherData as it is, and moves the old .cmd away' {
@@ -227,7 +250,8 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
         @{ Case = 'with a Start VM.cmd that does not start the launcher'; Setup = { Write-TestFile -Path (Join-Path $script:target 'Start VM.cmd') -Text 'rem mine' }; Extra = @{}; Message = "'Start VM.cmd' at the target does not start the launcher.*" }
         @{ Case = 'when Launcher holds a file named like the old .cmd'; Setup = { Write-TestFile -Path (Join-Path $script:target 'Launcher\Start Old.cmd') -Text 'rem x' }; Extra = @{}; Message = 'Launcher holds a file with the name of an old launcher .cmd*' }
         @{ Case = 'with schema 2 settings in Launcher'; Setup = { Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSchema2Text) }; Extra = @{}; Message = 'Launcher\settings.psd1 holds schema 2 settings, but the launcher reads them from LauncherData\settings.psd1.*' }
-        @{ Case = 'with -MigrateSettings on a migrated stick'; Setup = {}; Extra = @{ MigrateSettings = $true }; Message = 'The settings are in LauncherData already, so there is nothing to migrate.*' }
+        @{ Case = 'with -MigrateSettings on a migrated stick'; Setup = {}; Extra = @{ MigrateSettings = $true }
+            Message = $(if ($onWindows) { 'The settings are in LauncherData already, so there is nothing to migrate.*' } else { 'A migration with -MigrateSettings runs on Windows only. Nothing was changed.' }) }
         @{ Case = 'with a name but no -MigrateSettings'; Setup = {}; Extra = @{ VmDisplayName = 'Test VM' }; Message = '-VmDisplayName and -GuestName go only with -MigrateSettings, which writes them into the new LauncherData\settings.psd1.*' }
     ) {
         & $Setup
@@ -269,7 +293,7 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
         Join-Path $script:target 'Launcher.previous\Old-Launcher.ps1' | Should -Exist
     }
 
-    It 'names the cause but no path when a program holds a file in Launcher, and shows the message from Windows with -Verbose' {
+    It 'names the cause but no path when a program holds a file in Launcher, and shows the message from Windows with -Verbose' -Tag 'WindowsOnly' {
         $script:failure = $null
         $held = [IO.File]::Open((Join-Path $script:target 'Launcher\Old-Launcher.ps1'), 'Open', 'Read', 'Read')
         try { $verbose = @(& { try { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -Verbose } catch { $script:failure = $_ } } 4>&1) }
@@ -300,6 +324,11 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
     # UTF-8, so some cases belong to one edition; DesktopOnly and CoreOnly let tests\run-checks.ps1
     # leave out the other edition's cases instead of skipping them.
     Context 'when the clone''s module cannot be loaded' {
+        BeforeEach {
+            # The load itself is the test here.
+            Mock Import-DeployModule { & $script:importDeployModule -RepositoryPath $RepositoryPath }
+        }
+
         BeforeAll {
             # The deploy names the cause but no path, and -Verbose shows PowerShell's own message.
             function Assert-ModuleLoadCase {
@@ -336,7 +365,6 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
             # With a byte order mark, PowerShell reads UTF-8, where a curly quote ends a string.
             @{ Case = 'does not parse as UTF-8 with a byte order mark'; Cause = '. Cause: it does not parse'; Held = $false; Ansi = $false; Failure = $null
                 Bytes = { (New-Object System.Text.UTF8Encoding $true).GetPreamble() + (New-Object System.Text.UTF8Encoding $false).GetBytes("`$x = `"a $([char]0x201D) b`"`r`n") } }
-            @{ Case = 'is open in another program'; Cause = '. Cause: it is open in another program'; Held = $true; Ansi = $false; Failure = $null; Bytes = $null }
             # Errors in the shape PowerShell gives, so that no test changes an ACL of the clone or the
             # execution policy, or sets off antivirus software.
             @{ Case = 'may not be read'; Cause = '. Cause: access is denied'; Held = $false; Ansi = $false; Bytes = $null
@@ -357,6 +385,11 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
                 } }
         ) {
             Assert-ModuleLoadCase -Cause $Cause -Held $Held -Ansi $Ansi -Failure $Failure -Bytes $Bytes
+        }
+
+        # Linux does not lock a file that a program holds open.
+        It 'names the cause but no path when the clone''s module is open in another program, and shows the message with -Verbose' -Tag 'WindowsOnly' {
+            Assert-ModuleLoadCase -Cause '. Cause: it is open in another program' -Held $true -Ansi $false -Failure $null -Bytes $null
         }
 
         It 'names the cause but no path when the clone''s module <Case>, and shows the message with -Verbose' -Tag 'DesktopOnly' -ForEach @(
@@ -399,7 +432,7 @@ Describe 'Deploy-PortableVM' -Tag 'WindowsOnly' {
     }
 }
 
-Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
+Describe 'Deploy-PortableVM and Start VM.desktop' {
     BeforeEach {
         Initialize-TestClone
         $script:target = Join-Path $TestDrive 'target'
@@ -410,11 +443,13 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         $script:cloneDesktop = [IO.File]::ReadAllBytes((Join-Path $script:clone 'Start VM.desktop'))
         Mock Get-DeployVmProcess { @() }
         Mock Get-DeployVersion { 'v0.0.0-test' }
+        Use-TestDeployModule
 
-        # Return whether the target's Start VM.desktop holds the clone's bytes and is marked hidden.
+        # Return whether the target's Start VM.desktop holds the clone's bytes and, on Windows, is
+        # marked hidden.
         function Test-TestDesktop {
             ([Convert]::ToBase64String([IO.File]::ReadAllBytes($script:desktop)) -ceq [Convert]::ToBase64String($script:cloneDesktop)) -and
-            [IO.File]::GetAttributes($script:desktop).HasFlag([IO.FileAttributes]::Hidden)
+            (-not $script:onWindows -or [IO.File]::GetAttributes($script:desktop).HasFlag([IO.FileAttributes]::Hidden))
         }
     }
 
@@ -424,7 +459,7 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         Test-TestDesktop | Should -BeTrue
         Join-Path $script:target 'Start VM.cmd' | Should -Exist
         Join-Path $script:target 'Launcher.previous\Start VM.desktop' | Should -Not -Exist
-        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop written at the stick's root, hidden on Windows."
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop written at the stick's root$script:hiddenNote."
     }
 
     It 'writes it on an install too' {
@@ -432,7 +467,7 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
         $result.Mode | Should -BeExactly 'Install'
         Test-TestDesktop | Should -BeTrue
-        Format-DeployReport -Result $result | Should -BeExactly @('deployed v0.0.0-test (Install).', "Start VM.desktop written at the stick's root, hidden on Windows.")
+        Format-DeployReport -Result $result | Should -BeExactly @('deployed v0.0.0-test (Install).', "Start VM.desktop written at the stick's root$script:hiddenNote.")
     }
 
     It 'replaces one that starts the launcher but differs from the clone''s' {
@@ -441,7 +476,7 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         $result.Desktop | Should -BeExactly 'Replace'
         Test-TestDesktop | Should -BeTrue
         @(Get-ChildItem -LiteralPath $script:target -Force -Name | Where-Object { $_ -like 'Start VM.desktop*' }) | Should -BeExactly @('Start VM.desktop')
-        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop replaced with the clone's, hidden on Windows."
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop replaced with the clone's$script:hiddenNote."
     }
 
     It 'replaces an older one that an earlier deploy marked hidden' {
@@ -459,6 +494,7 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         # A program holds the old version longer than the safe write waits. The module stays as
         # loaded here, so that its mocks hold during the deploy.
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-DeployModule {}
         Mock -ModuleName PortableVM Invoke-PvmSleep {}
         Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
@@ -469,8 +505,8 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         $result.DesktopOldStays | Should -BeTrue
         Test-TestDesktop | Should -BeTrue
         @(Format-DeployReport -Result $result)[-2..-1] | Should -BeExactly @(
-            "Start VM.desktop replaced with the clone's, hidden on Windows."
-            "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old', a hidden file, since it could not be removed. Remove that file before the next deploy.")
+            "Start VM.desktop replaced with the clone's$script:hiddenNote."
+            "the old version of Start VM.desktop stays beside it as 'Start VM.desktop.pvm-old'$(if ($script:onWindows) { ', a hidden file' }), since it could not be removed. Remove that file before the next deploy.")
     }
 
     It 'leaves the clone''s own file untouched, writing nothing to it' {
@@ -484,11 +520,13 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         @(Format-DeployReport -Result $result | Where-Object { $_ -like '*Start VM.desktop*' }) | Should -BeNullOrEmpty
     }
 
-    It 'does only this step on the commit that Launcher holds, when the file is <Case>' -ForEach @(
-        @{ Case = 'missing'; Setup = { Remove-Item -LiteralPath $script:desktop -Force }; Step = 'Write'; Line = "Start VM.desktop written at the stick's root, hidden on Windows." }
-        @{ Case = 'not hidden'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal) }; Step = 'Hide'; Line = "Start VM.desktop marked hidden on Windows; its content is the clone's." }
-        @{ Case = 'changed'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal); [IO.File]::AppendAllText($script:desktop, "# changed`n") }; Step = 'Replace'; Line = "Start VM.desktop replaced with the clone's, hidden on Windows." }
-    ) {
+    # Linux sets no hidden mark, so there a file without it needs no step.
+    It 'does only this step on the commit that Launcher holds, when the file is <Case>' -ForEach @(@(
+            @{ Case = 'missing'; Setup = { Remove-Item -LiteralPath $script:desktop -Force }; Step = 'Write'; Line = "Start VM.desktop written at the stick's root, hidden on Windows." }
+            @{ Case = 'not hidden'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal) }; Step = 'Hide'; Line = "Start VM.desktop marked hidden on Windows; its content is the clone's." }
+            @{ Case = 'changed'; Setup = { [IO.File]::SetAttributes($script:desktop, [IO.FileAttributes]::Normal); [IO.File]::AppendAllText($script:desktop, "# changed`n") }; Step = 'Replace'; Line = "Start VM.desktop replaced with the clone's, hidden on Windows." }
+        ) | Where-Object { $onWindows -or $_.Case -ne 'not hidden' }) {
+        $Line = $Line.Replace(', hidden on Windows', $script:hiddenNote)
         # An install first, so that Launcher.previous holds nothing a deploy did not write.
         Remove-Item -LiteralPath (Join-Path $script:target 'Launcher') -Recurse
         $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
@@ -535,19 +573,19 @@ Describe 'Deploy-PortableVM and Start VM.desktop' -Tag 'WindowsOnly' {
         $before = Get-TestTree -Root $script:target
         $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -WhatIf
         Get-TestTree -Root $script:target | Should -BeExactly $before
-        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop would be written at the stick's root, hidden on Windows."
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop would be written at the stick's root$script:hiddenNote."
     }
 
     It 'says that the launcher is in place when the file cannot be written' {
         Mock Write-DeployDesktopFile { throw [UnauthorizedAccessException]::new('denied') }
         { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } |
-            Should -Throw -ExpectedMessage "The launcher v0.0.0-test is in place, but 'Start VM.desktop', which starts it on Linux, could not be written or marked hidden. Run the same command again, or copy the clone's 'Start VM.desktop' to the stick's root by hand.*"
+            Should -Throw -ExpectedMessage "The launcher v0.0.0-test is in place, but 'Start VM.desktop', which starts it on Linux, could not be written$(if ($script:onWindows) { ' or marked hidden' }). Run the same command again, or copy the clone's 'Start VM.desktop' to the stick's root by hand.*"
         Join-Path $script:target 'Launcher.previous\Old-Launcher.ps1' | Should -Exist
         Join-Path $script:target 'Launcher\VERSION' | Should -Exist
     }
 }
 
-Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
+Describe 'Deploy-PortableVM keeps one previous launcher' {
     BeforeAll {
         # Write the folder $Path as a deploy of version $Version leaves it, with the clone's .cmd
         # unless -NoCmd is given.
@@ -577,9 +615,11 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
 
         # Point a junction at $Path to the folder $To, and remember it so it is removed after the
         # test without touching what it points at.
+        # On Linux, which has no junctions, a symbolic link: .NET marks both as reparse points.
         function Add-TestJunction {
             param([string]$Path, [string]$To)
-            $null = New-Item -ItemType Junction -Path $Path -Target $To
+            $type = if ($script:onWindows) { 'Junction' } else { 'SymbolicLink' }
+            $null = New-Item -ItemType $type -Path $Path -Target $To
             $script:junctions += $Path
         }
     }
@@ -599,11 +639,13 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
         $script:removal = Join-Path $script:target 'Launcher.previous.remove'
         Mock Get-DeployVmProcess { @() }
         Mock Get-DeployVersion { 'v2' }
+        Use-TestDeployModule
     }
 
     AfterEach {
         foreach ($junction in $script:junctions) {
-            if (Test-DeployEntry -Path $junction) { [IO.Directory]::Delete($junction) }
+            # On Linux a link whose target is gone is no folder to .NET.
+            if (Test-DeployEntry -Path $junction) { if ($script:onWindows) { [IO.Directory]::Delete($junction) } else { [IO.File]::Delete($junction) } }
         }
     }
 
@@ -1022,7 +1064,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
         }
     }
 
-    It 'never deletes the Launcher.previous of a migration, which holds the old settings' {
+    It 'never deletes the Launcher.previous of a migration, which holds the old settings' -Tag 'WindowsOnly' {
         Remove-Item -LiteralPath (Join-Path $script:target 'LauncherData'), $script:previous -Recurse -Force
         Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSettingsText)
         $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings
@@ -1033,7 +1075,7 @@ Describe 'Deploy-PortableVM keeps one previous launcher' -Tag 'WindowsOnly' {
         Get-TestTree -Root $script:target | Should -BeExactly $before
     }
 
-    It 'still refuses a migration while Launcher.previous is there, whatever it holds' {
+    It 'still refuses a migration while Launcher.previous is there, whatever it holds' -Tag 'WindowsOnly' {
         Write-TestFile -Path (Join-Path $script:target 'Launcher\settings.psd1') -Text (Get-TestSettingsText)
         $before = Get-TestTree -Root $script:target
         { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } |
@@ -1186,6 +1228,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         # The first read passes; then another program opens the file. A test before may have left
         # no module behind, and a mock needs the command it replaces.
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-PvmSetting { @{} }
         $held = [IO.File]::Open((Join-Path $script:target 'LauncherData\settings.psd1'), 'Open', 'Read', 'None')
         try { $message = try { $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target -MigrateSettings } catch { $_.Exception.Message } }
@@ -1320,6 +1363,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
     It 'names the step by hand when a disarm stops between its two renames, rather than say to run the same command again' {
         # The module stays as loaded here, so that its mocks hold during the deploy.
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-DeployModule {}
         Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Replace($Temp, $Path, $Old) }
         Mock -ModuleName PortableVM Switch-PvmFile { [IO.File]::Move($Path, $Old); throw [IO.IOException]::new('Unable to move the replacement file.', [int]0x80070499) } -ParameterFilter {
@@ -1353,6 +1397,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
     It 'stops when the armed version of a copy it disarmed cannot be removed from beside it' {
         # The module stays as loaded here, so that its mocks hold during the deploy.
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-DeployModule {}
         Mock -ModuleName PortableVM Invoke-PvmSleep {}
         Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
@@ -1369,6 +1414,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
 
     It 'goes on when the armed version of a copy it disarmed went by itself after the tries' {
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-DeployModule {}
         Mock -ModuleName PortableVM Invoke-PvmSleep {}
         Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
@@ -1392,6 +1438,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         @{ Case = 'the folder cannot be listed any more'; Went = $true; Lists = $false; Named = 1 }
     ) {
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
         Write-TestFile -Path $script:held -Text (Get-TestDescriptorText -Device '\\.\PortableVM-disarmed')
         Write-TestFile -Path "$script:held.pvm-old" -Text 'x'
@@ -1406,6 +1453,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
 
     It 'does not say that a copy is gone when its whole folder went, as with a pulled stick' {
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock -ModuleName PortableVM Invoke-PvmSleep {}
         $script:held = Join-Path $script:legacy 'VMware\stick.vmdk.orig'
         Write-TestFile -Path $script:held -Text (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')
@@ -1430,6 +1478,7 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
         @{ Case = 'is the armed version again'; Set = { [IO.File]::WriteAllText($script:held, (Get-TestDescriptorText -Device '\\.\PhysicalDrive1')) }; Cause = 'A copy was disarmed, but its armed version could not be removed from beside it' }
     ) {
         Import-Module (Join-Path $script:clone 'src\PortableVM.psm1') -Force -Global
+        Mock -ModuleName PortableVM Sync-PvmFolder {}
         Mock Import-DeployModule {}
         Mock -ModuleName PortableVM Invoke-PvmSleep {}
         Mock -ModuleName PortableVM Remove-PvmWriteCopy { [IO.File]::Delete($Path) }
@@ -1514,17 +1563,165 @@ Describe 'Deploy-PortableVM -MigrateSettings' -Tag 'WindowsOnly' {
     }
 }
 
-Describe 'Get-DeployVmProcess' -Tag 'WindowsOnly' {
-    It 'looks for every VMware and VirtualBox VM process' {
+Describe 'Get-DeployVmProcess' {
+    It 'looks for every VMware and VirtualBox VM process' -Tag 'WindowsOnly' {
         Mock Get-CimInstance {}
         $null = Get-DeployVmProcess
         Should -Invoke -CommandName Get-CimInstance -Times 1 -Exactly -ParameterFilter {
             $Filter -ceq "Name LIKE 'vmware-vmx%' OR Name='VirtualBoxVM.exe' OR Name='VBoxHeadless.exe'"
         }
     }
+
+    It 'finds the VM processes of every user on Linux, by the names the launcher knows' -Tag 'LinuxOnly' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        $script:id = 100
+        Mock Get-Process {
+            foreach ($name in 'bash', 'VirtualBox', 'VBoxSVC', 'VirtualBoxVM', 'VBoxHeadless', 'VBoxSDL', 'vmware-vmx', 'vmware-vmx-debug', 'virtualboxvm') {
+                [pscustomobject]@{ ProcessName = $name; Id = ++$script:id }
+            }
+        }
+        Mock Get-PvmLinuxProcessState { 'Other' }
+        @(Get-DeployVmProcess) | Should -BeExactly @('VirtualBoxVM', 'VBoxHeadless', 'VBoxSDL', 'vmware-vmx', 'vmware-vmx-debug')
+        Should -Invoke -CommandName Get-Process -Times 1 -Exactly
+    }
+
+    It 'leaves out on Linux a VM process that has ended and only waits to be removed' -Tag 'LinuxOnly' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'VirtualBoxVM'; Id = 7 }; [pscustomobject]@{ ProcessName = 'VBoxHeadless'; Id = 8 } }
+        Mock Get-PvmLinuxProcessState { 'Gone' } -ParameterFilter { $Id -eq 7 }
+        Mock Get-PvmLinuxProcessState { 'Own' }
+        @(Get-DeployVmProcess) | Should -BeExactly @('VBoxHeadless')
+    }
+
+    It 'finds nothing on Linux when no VM runs' -Tag 'LinuxOnly' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        Mock Get-Process { [pscustomobject]@{ ProcessName = 'VirtualBox' }; [pscustomobject]@{ ProcessName = 'VBoxSVC' } }
+        @(Get-DeployVmProcess) | Should -BeNullOrEmpty
+    }
 }
 
-Describe 'Get-DeployCause' -Tag 'WindowsOnly' {
+Describe 'Deploy-PortableVM on Linux' -Tag 'LinuxOnly' {
+    BeforeEach {
+        Initialize-TestClone
+        $script:target = Join-Path $TestDrive 'target'
+        Remove-Item -LiteralPath $script:target -Recurse -Force -ErrorAction SilentlyContinue
+        Write-TestFile -Path (Join-Path $script:target 'LauncherData\settings.psd1') -Text (Get-TestSchema2Text)
+        Write-TestFile -Path (Join-Path $script:target 'Launcher\Old-Launcher.ps1') -Text "# old script`r`n"
+        Write-TestFile -Path (Join-Path $script:target 'Start Old.cmd') -Text "@echo off`r`nstart `"`" -File `"%~dp0Launcher\Old-Launcher.ps1`"`r`n"
+        Add-TestDesktop -Root $script:target
+        Mock Get-DeployVmProcess { @() }
+        Mock Get-DeployVersion { 'v0.0.0-test' }
+        Use-TestDeployModule
+    }
+
+    It 'refuses <Case>, changing nothing' -ForEach @(
+        @{ Case = 'as root'; Uid = '0'; Extra = @{}; Message = 'Run the deploy as your own user, not as root: the launcher''s files would then be root''s, and the next deploy could not replace them. Nothing was changed.' }
+        @{ Case = 'as root also under -WhatIf'; Uid = '0'; Extra = @{ WhatIf = $true }; Message = 'Run the deploy as your own user, not as root:*' }
+        @{ Case = 'when it cannot tell the user'; Uid = ''; Extra = @{}; Message = 'The deploy cannot tell which user runs it, so nothing was changed.' }
+        @{ Case = 'a migration'; Uid = '1000'; Extra = @{ MigrateSettings = $true }; Message = 'A migration with -MigrateSettings runs on Windows only. Nothing was changed.' }
+    ) {
+        Mock Get-DeployUserId { $Uid }
+        $before = Get-TestTree -Root $script:target
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target @Extra } | Should -Throw -ExpectedMessage $Message
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+        Should -Invoke -CommandName Get-DeployVmProcess -Times 0 -Exactly
+    }
+
+    It 'refuses while a VirtualBox VM runs, changing nothing' {
+        Mock Get-DeployVmProcess { 'VirtualBoxVM' }
+        $before = Get-TestTree -Root $script:target
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } | Should -Throw -ExpectedMessage 'A VM runs on this PC (VirtualBoxVM). Shut the guest down first.'
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+    }
+
+    It 'leaves Start VM.desktop as it is when only Windows'' hidden mark is missing, which Linux cannot set' {
+        # An install first, so that Launcher.previous holds nothing a deploy did not write.
+        Remove-Item -LiteralPath (Join-Path $script:target 'Launcher'), (Join-Path $script:target 'Start Old.cmd') -Recurse
+        [IO.File]::SetAttributes((Join-Path $script:target 'Start VM.desktop'), [IO.FileAttributes]::Normal)
+        $null = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $before = Get-TestTree -Root $script:target
+        { Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target } |
+            Should -Throw -ExpectedMessage 'Launcher already holds v0.0.0-test, file for file the commit this deploy would write, so nothing was changed*'
+        Get-TestTree -Root $script:target | Should -BeExactly $before
+    }
+
+    It 'writes a new Start VM.desktop without marking it' {
+        Remove-Item -LiteralPath (Join-Path $script:target 'Start VM.desktop')
+        $result = Invoke-PvmDeploy -RepositoryPath $script:clone -Target $script:target
+        $result.Desktop | Should -BeExactly 'Write'
+        [IO.File]::ReadAllText((Join-Path $script:target 'Start VM.desktop')) | Should -BeExactly ([IO.File]::ReadAllText((Join-Path $script:clone 'Start VM.desktop')))
+        @(Format-DeployReport -Result $result)[-1] | Should -BeExactly "Start VM.desktop written at the stick's root."
+    }
+}
+
+Describe 'Invoke-DeployAndSync' {
+    BeforeEach {
+        $script:deploy = @{ RepositoryPath = 'clone'; Target = 'stick' }
+        Mock Sync-DeployTarget {}
+    }
+
+    It 'forces the stick folder onto the disk after a deploy that applied' {
+        Mock Invoke-PvmDeploy { [pscustomobject]@{ Applied = $true; Version = 'v2' } }
+        (Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $false -Ask $false).Version | Should -BeExactly 'v2'
+        Should -Invoke -CommandName Sync-DeployTarget -Times 1 -Exactly -ParameterFilter { $Target -ceq 'stick' }
+    }
+
+    It 'syncs nothing under -WhatIf, which passes on to the deploy' {
+        Mock Invoke-PvmDeploy { [pscustomobject]@{ Applied = $false; Version = 'v2' } }
+        $null = Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $true -Ask $false
+        Should -Invoke -CommandName Invoke-PvmDeploy -Times 1 -Exactly -ParameterFilter { $WhatIf }
+        Should -Invoke -CommandName Sync-DeployTarget -Times 0 -Exactly
+    }
+
+    It 'syncs nothing when the deploy changed nothing' {
+        Mock Invoke-PvmDeploy { [pscustomobject]@{ Applied = $false; Version = 'v2' } }
+        $null = Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $false -Ask $false
+        Should -Invoke -CommandName Sync-DeployTarget -Times 0 -Exactly
+    }
+
+    It 'syncs after a deploy that stopped part way, and passes its message on as it was' {
+        Mock Invoke-PvmDeploy { throw 'Launcher.new could not take the place of Launcher.' }
+        { Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $false -Ask $false } | Should -Throw -ExpectedMessage 'Launcher.new could not take the place of Launcher.'
+        Should -Invoke -CommandName Sync-DeployTarget -Times 1 -Exactly
+    }
+
+    It 'passes on the message of a stopped deploy also when the sync fails too' {
+        Mock Invoke-PvmDeploy { throw 'A VM runs on this PC (VirtualBoxVM). Shut the guest down first.' }
+        Mock Sync-DeployTarget { throw 'sync failed' }
+        { Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $false -Ask $false } | Should -Throw -ExpectedMessage 'A VM runs on this PC (VirtualBoxVM). Shut the guest down first.'
+    }
+
+    It 'says to eject the stick when the sync fails after the deploy applied' {
+        Mock Invoke-PvmDeploy { [pscustomobject]@{ Applied = $true; Version = 'v2' } }
+        Mock Sync-DeployTarget { throw 'sync failed' }
+        { Invoke-DeployAndSync -Deploy $script:deploy -PlanOnly $false -Ask $false } |
+            Should -Throw -ExpectedMessage 'The launcher v2 is in place, but Linux did not confirm that it is on the stick. Eject the stick in the file manager before you unplug it, which writes what is left.'
+    }
+}
+
+Describe 'Sync-DeployTarget' {
+    It 'does nothing on Windows' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        Mock Test-DeployWindows { $true }
+        Mock Sync-PvmFolder { throw 'reached' }
+        { Sync-DeployTarget -Target 'stick' } | Should -Not -Throw
+    }
+
+    It 'forces the folder onto the disk on Linux, as a write after the change' -Tag 'LinuxOnly' {
+        Get-Module -Name PortableVM | Remove-Module -Force
+        Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
+        Mock Test-DeployWindows { $false }
+        Mock Sync-PvmFolder {}
+        Sync-DeployTarget -Target 'stick'
+        Should -Invoke -CommandName Sync-PvmFolder -Times 1 -Exactly -ParameterFilter { $Folder -ceq 'stick' -and $Code -ceq 'SyncAfter' }
+    }
+}
+
+Describe 'Get-DeployCause' {
     BeforeAll {
         # Get-DeployCause asks the launcher's module for the cause of an error from Windows.
         Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
@@ -1583,7 +1780,7 @@ Describe 'Get-DeployCause' -Tag 'WindowsOnly' {
     }
 }
 
-Describe 'Rename-DeployItem' -Tag 'WindowsOnly' {
+Describe 'Rename-DeployItem' {
     BeforeAll {
         Import-Module (Join-Path $script:repoRoot 'src\PortableVM.psm1') -Force -Global
     }
@@ -1607,12 +1804,13 @@ Describe 'Rename-DeployItem' -Tag 'WindowsOnly' {
         Test-Path -LiteralPath (Join-Path $script:folder 'Start VM.cmd.new') | Should -BeFalse
     }
 
-    It 'fails with an error whose cause Get-DeployCause names, without the path, when <Case>' -ForEach @(
-        @{ Case = 'a program holds a file in the folder'; Cause = 'access is denied' }
-        @{ Case = 'a program holds the file'; Cause = 'it is open in another program' }
-        @{ Case = 'the item is missing'; Cause = 'it is missing' }
-        @{ Case = 'the new name is taken'; Cause = 'an item of that name exists already' }
-    ) {
+    # Linux does not lock a file that a program holds open.
+    It 'fails with an error whose cause Get-DeployCause names, without the path, when <Case>' -ForEach @(@(
+            @{ Case = 'a program holds a file in the folder'; Cause = 'access is denied' }
+            @{ Case = 'a program holds the file'; Cause = 'it is open in another program' }
+            @{ Case = 'the item is missing'; Cause = 'it is missing' }
+            @{ Case = 'the new name is taken'; Cause = 'an item of that name exists already' }
+        ) | Where-Object { $onWindows -or $_.Case -notlike 'a program holds*' }) {
         $launcher = Join-Path $script:folder 'Launcher'
         $record = switch ($Case) {
             'a program holds a file in the folder' {
@@ -1635,7 +1833,7 @@ Describe 'Rename-DeployItem' -Tag 'WindowsOnly' {
         $text | Should -Not -Match 'Ann'
     }
 
-    It 'gives the cause from Windows, not a missing item, when Windows cannot read the attributes of the <Kind>' -ForEach @(
+    It 'gives the cause from Windows, not a missing item, when Windows cannot read the attributes of the <Kind>' -Tag 'WindowsOnly' -ForEach @(
         @{ Kind = 'folder'; Name = 'Launcher' }
         @{ Kind = 'file'; Name = 'Start VM.cmd.new' }
     ) {
@@ -1657,7 +1855,7 @@ Describe 'Rename-DeployItem' -Tag 'WindowsOnly' {
     }
 }
 
-Describe 'Get-DeployVersion' -Tag 'WindowsOnly' {
+Describe 'Get-DeployVersion' {
     It 'calls a folder with neither .git nor VERSION version unknown' {
         $folder = Join-Path $TestDrive 'not-a-clone'
         $null = New-Item -ItemType Directory -Path $folder -Force
