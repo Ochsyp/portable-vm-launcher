@@ -141,8 +141,8 @@ With `VmSizing = 'Auto'`, the default, the launcher sizes the VM to the PC in th
   Workstation is open, or when the PC's numbers cannot be read.
 - `VmSizing = 'Off'` leaves the VM's file alone. `'Fixed'` sets `VmCpus` and `VmMemoryGB` on every
   PC.
-- Keep the guest's own hibernation off: a guest that hibernated with more memory may not wake with
-  less.
+- A changing size is why the README's [Safety rules](../README.md#safety-rules) keep the guest's
+  own hibernation off.
 
 Whatever sized the VM, a start stops when the PC would keep less than 2 GB of its memory with the
 VM running, and says why. It stops before it rewrites a VM file or asks about a saved state.

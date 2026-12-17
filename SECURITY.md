@@ -27,9 +27,7 @@ Never paste a real `settings.psd1`, `launcher.log`, `launcher-*.log`, `.vmx`, `.
   a disk whose MBR signature, size, 512-byte sectors and Data partition position match the
   settings. It never gets the PC's own Windows disk.
   [Checks before a start](docs/how-it-works.md#checks-before-a-start) describes these checks.
-- **Keep host integration off.** Raw-disk VMs need the hypervisor to run elevated. Shared folders,
-  drag and drop and shared clipboards then act on the host with administrator rights, so keep them
-  off for this VM.
+- **Keep host integration off,** as the README's [Safety rules](README.md#safety-rules) say.
 
 ## Known exposure
 

@@ -246,8 +246,7 @@ that run's lines start the new `launcher.log`. The launcher deletes no log.
 A stick, a script or a user may rely on these:
 
 - `Start VM.cmd` in the stick folder starts the launcher.
-- `Launcher\Start-PortableVM.ps1 -DryRun` takes a real start's decisions without changing a VM file
-  or starting anything. It writes only its log, and needs administrator rights.
+- `Launcher\Start-PortableVM.ps1 -DryRun` works as [Dry run](#dry-run) says.
 - While a start or a dry run runs, the launcher holds the named mutex `Global\PortableVM-Launcher`.
 - Log lines start with the prefix that [Log](#log) describes; the message follows the first two
   consecutive spaces.

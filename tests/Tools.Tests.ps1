@@ -1930,7 +1930,7 @@ Describe 'Compare-StickDryRun: kinds of log lines' {
         @{ Message = 'Note: this PC is small for the VM; with it running, the PC keeps less than 6 GB of memory or no core of its own.'; Kind = 'note: a PC small for the VM' }
         @{ Message = 'Note: this PC has less free memory than the VM''s size and 2 GB more; close other programs if the VM is slow.'; Kind = 'note: little free memory' }
         @{ Message = 'Note: HideDataPartition is no longer used: in VMware and in VirtualBox, the guest sees the Data partition as zeros.'; Kind = 'note: HideDataPartition no longer used' }
-        @{ Message = 'Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area, as before phase 8.'; Kind = 'note: ProtectBootArea no longer used' }
+        @{ Message = 'Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area.'; Kind = 'note: ProtectBootArea no longer used' }
         @{ Message = 'stick.vmdk -> RW 2500000 FLAT "\\.\PhysicalDrive3" 0 | RW 1400000 ZERO'; Kind = 'descriptor would be pointed at the stick' }
         @{ Message = 'stick.vmdk: rewritten because the disk device, a size and the number of extents differ'; Kind = 'reason for the descriptor rewrite' }
         @{ Message = 'Started with VirtualBox 7.1.4r165100'; Kind = 'started with VirtualBox' }
@@ -3010,8 +3010,8 @@ Describe 'Test-StickState' -Tag 'WindowsOnly' {
         $result.Lines[-1] | Should -BeExactly 'RESULT: OK - nothing needs attention'
     }
 
-    It 'says that the next start rewrites a disk file in the layout from before phase 8, or with the read-only boot area of its first build' {
-        # VMware: the layout of pull request 20 at e6c2cdd; VirtualBox: the layout from before phase 8.
+    It 'says that the next start rewrites a disk file in the layout of the earliest launchers, or with the read-only boot area of its first build' {
+        # VMware: the layout of pull request 20 at e6c2cdd; VirtualBox: the layout of the earliest launchers.
         Write-TestFile -Path (Join-Path $script:stateStick 'VMware\stick.vmdk') -Text (Get-StateDescriptorText -Extents 'RDONLY 2048 FLAT "\\.\PhysicalDrive99" 0', 'RW 2497952 FLAT "\\.\PhysicalDrive99" 2048', 'RW 1400000 ZERO')
         Write-TestFile -Path (Join-Path $script:stateStick 'VirtualBox\Test VM\stick.vmdk') -Text (Get-StateDescriptorText -Extents 'RW 3900000 FLAT "\\.\PhysicalDrive99" 0')
         $result = Invoke-StateCheck

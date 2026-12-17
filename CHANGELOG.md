@@ -12,6 +12,9 @@ Each version is the GitHub release `vX.Y.Z`.
 - Repository standard 2.2.1: the copies and blocks of this release.
 - The README is short and in the standard's order; the details moved to three new pages in
   `docs/`: how it works, a reference, and install and update.
+- The log's note on the unused `ProtectBootArea` setting no longer ends with an internal name.
+  Comments, test names and the documents no longer use internal planning names, say no fact
+  twice, and the check commands in CONTRIBUTING stop at the first failure.
 
 ### Fixed
 

@@ -1924,7 +1924,7 @@ Describe 'A start' {
             $result.ExitCode | Should -Be 0 -Because $result.Message
             $log = Get-TestLog -Path $script:stick.Log
             @($log | Where-Object { $_ -like 'Note: ProtectBootArea*' }) |
-                Should -BeExactly @('Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area, as before phase 8.')
+                Should -BeExactly @('Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area.')
             $log | Should -Contain 'stick.vmdk -> RW 2500000 FLAT "\\.\PhysicalDrive3" 0 | RW 1400000 ZERO'
             @($log | Where-Object { $_ -like 'Note: HideDataPartition*' }) | Should -BeNullOrEmpty
         }
@@ -2269,7 +2269,7 @@ Describe 'A start' {
             $result.ExitCode | Should -Be 0 -Because $result.Message
             [IO.File]::ReadAllText($script:stick.VirtualBoxDisk) | Should -BeExactly (Get-TestStickDescriptorText -Newline "`n").Replace('\\.\PhysicalDrive3', '\\.\PortableVM-disarmed')
             @(Get-TestLog -Path $script:stick.Log | Where-Object { $_ -like 'Note: ProtectBootArea*' }) |
-                Should -BeExactly @('Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area, as before phase 8.')
+                Should -BeExactly @('Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, the guest can write the stick''s boot area.')
         }
 
         It 'changes and starts nothing in a dry run, and asks VBoxManage for its version only' {
@@ -2802,7 +2802,7 @@ Describe 'The log' -Tag 'WindowsOnly' {
         }
     }
 
-    It 'keeps the message after the first two consecutive spaces, in the format before phase 4 too' {
+    It 'keeps the message after the first two consecutive spaces, in the format of early launchers too' {
         '2026-11-12T10:15:30.123+01:00 [4242]  a  b' -replace '^.*?  ', '' | Should -BeExactly 'a  b'
         '2026-11-12 10:15:30  a  b' -replace '^.*?  ', '' | Should -BeExactly 'a  b'
     }
@@ -2929,7 +2929,7 @@ Describe 'Log rotation' {
         }
     }
 
-    It 'moves a small log in the format before phase 4 aside' {
+    It 'moves a small log in the format of early launchers aside' {
         [IO.File]::WriteAllText($script:log, "2026-11-12 10:15:30  old line`r`n")
         (Move-PvmOldLog -Path $script:log -Time $script:time).Name | Should -BeExactly 'launcher-20261112-101530.log'
         [IO.File]::ReadAllText($script:moved) | Should -BeExactly "2026-11-12 10:15:30  old line`r`n"

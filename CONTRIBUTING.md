@@ -134,14 +134,32 @@ When a private repository goes public, it does so in this order:
 
 ## Checks
 
-Run these from the top of a clone before every push:
+Run these from the top of a clone before every push, one at a time. Stop at the first that fails,
+and fix it before the next one.
 
-```text
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-checks.ps1
-pwsh -NoProfile -File .\tests\run-checks.ps1
-sh .githooks/privacy-scan --tracked
-sh .github/standard/bin/standard-check --local
-```
+1. The tests in Windows PowerShell 5.1:
+
+   ```text
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-checks.ps1
+   ```
+
+2. The tests in PowerShell 7:
+
+   ```text
+   pwsh -NoProfile -File .\tests\run-checks.ps1
+   ```
+
+3. The privacy scan of the tracked files:
+
+   ```text
+   sh .githooks/privacy-scan --tracked
+   ```
+
+4. The standard's own check:
+
+   ```text
+   sh .github/standard/bin/standard-check --local
+   ```
 
 - `tests\run-checks.ps1` runs PSScriptAnalyzer and the Pester tests with the versions that
   `.github/standard/bin/install-tools` pins.
@@ -290,5 +308,5 @@ must load its files and stop at a `-Target` folder that does not exist. A user t
 files the zip holds; what the stick tools share is in `tools\StickTools.ps1`. `tests\Repo.Tests.ps1`
 runs the same calls on the files the zip would hold, in each pull request.
 
-A deploy from the unpacked zip writes `v` and its `VERSION` into the stick's `Launcher\VERSION`, as
-a deploy from a clone at the tag writes the tag.
+What a deploy writes into the stick's `Launcher\VERSION` is in
+[The deploy](docs/install-and-update.md#the-deploy).

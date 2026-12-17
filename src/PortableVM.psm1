@@ -447,7 +447,7 @@ function Invoke-PvmGetPartition {
     Get-Partition -DriveLetter $DriveLetter -ErrorAction Stop
 }
 
-# Return this PC's size, for the VM's size (request r9): Cores and Threads, the processors' cores
+# Return this PC's size, for the VM's size: Cores and Threads, the processors' cores
 # and logical processors, MemoryMB, the memory installed, and FreeMB, the memory free now. On Linux
 # MemoryMB is the memory that Linux can use, which is a little less than what is installed, and
 # nothing is returned when /proc does not say (ConvertFrom-PvmProcSize); elsewhere nothing.
@@ -944,8 +944,8 @@ function Get-PvmDriveLetter {
 # --- Stick location --------------------------------------------------------------------------
 # Where the stick is mounted decides how the launcher finds its disk. On Windows that is the drive
 # letter of the launcher folder, on Linux the mount that holds the stick folder. The launcher asks
-# only these functions, so the rest of it does not depend on drive letters. On Linux the launcher
-# still stops before it asks them (Get-PvmOtherSystemMessage).
+# only these functions, so the rest of it does not depend on drive letters. On another system the
+# launcher stops before it asks them (Get-PvmOtherSystemMessage).
 
 # Return the location of the stick folder $Root, which holds the launcher folder $LauncherPath:
 # on Windows Kind 'DriveLetter', with the Letter in upper case (Get-PvmDriveLetter) and the Path
@@ -2149,7 +2149,7 @@ function Get-PvmStartLayout {
         Write-PvmLog -Path $Context.LogPath -Message (Format-PvmMessage -Names $Context.Names -Template 'Note: HideDataPartition is no longer used: in VMware and in VirtualBox, {guest} sees the Data partition as zeros.')
     }
     if ($null -ne $settings['ProtectBootArea']) {
-        Write-PvmLog -Path $Context.LogPath -Message (Format-PvmMessage -Names $Context.Names -Template "Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, {guest} can write the stick's boot area, as before phase 8.")
+        Write-PvmLog -Path $Context.LogPath -Message (Format-PvmMessage -Names $Context.Names -Template "Note: ProtectBootArea is no longer used: in VMware and in VirtualBox, {guest} can write the stick's boot area.")
     }
     Get-PvmDiskLayout -Drive $Drive -VmSectors $settings['VmSectors'] -DataPartitionStart $settings['DataPartitionStart']
 }
@@ -4040,7 +4040,7 @@ function Assert-PvmVMwareReady {
 }
 
 # --- The VM's size ---------------------------------------------------------------------------
-# Request r9: at each start the launcher sizes the VM to the PC, in the program that starts it,
+# At each start the launcher sizes the VM to the PC, in the program that starts it,
 # writing the VM's file only when the size differs, never while the VM has a saved state or VMware
 # Workstation is open, with copies of the file as for any rewrite.
 
@@ -5361,7 +5361,7 @@ function Invoke-PvmVMware {
 
     Enter-PvmStep -Context $Context -Name 'files'
     Assert-PvmStickUnchanged -Context $Context
-    # The VM's size (request r9), in the .vmx.
+    # The VM's size, in the .vmx.
     $sizeResult = @{}
     $size = Get-PvmVMwareSizeChange -Context $Context -Vmx $vmx -Result $sizeResult
     # The file as the start would leave it, also when a question waited since a look before it.
@@ -5619,7 +5619,7 @@ function Invoke-PvmVirtualBox {
     # gives the stick folder as Windows spells it, which on Windows is $Context.Root.
     $letters = @{ Root = $Context.Location.Path; Letter = $Context.Location.Letter; Known = @(@($vbox, $disk) | Where-Object { $_ }); LogPath = $log }
     # Every file is checked first, so that a refusal leaves all of them as they are.
-    # The VM's size (request r9) goes into the same write of the .vbox as its drive letters.
+    # The VM's size goes into the same write of the .vbox as its drive letters.
     $vboxCopies = @{ BackupPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.launcher-backup'); PreviousPath = (Get-PvmBackupPath @backup -Path $vbox -Suffix '.previous.launcher-backup') }
     $registryCopies = @{ BackupPath = (Get-PvmBackupPath @backup -Path $registry -Suffix '.launcher-backup'); PreviousPath = (Get-PvmBackupPath @backup -Path $registry -Suffix '.previous.launcher-backup') }
     # The stick folder as this system's own VM list names it from the last start here, and as the

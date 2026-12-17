@@ -307,7 +307,7 @@ Describe 'Launcher sources' {
         $text | Should -Match ([regex]::Escape('Invoke-PortableVM -LauncherPath $Here -DryRun:$DryRun -AskResume $ask -AskFix $ask'))
     }
 
-    It 'keep the administrator-rights block of the script exactly as phase 9 left it' {
+    It 'keep the administrator-rights block of the script exactly as reviewed, so a change needs a new hash' {
         # The 12 lines from '# --- Administrator rights', joined with LF. The run with administrator
         # rights starts hidden, not minimized, because it watches the VM while it runs.
         $adminBlockSha256 = '59675acfdd0516a114604bdea93e2ff18ead8c96791edbc82a9de25447364964'
@@ -321,7 +321,7 @@ Describe 'Launcher sources' {
         $actual | Should -BeExactly $adminBlockSha256
     }
 
-    It 'start the run with administrator rights hidden, since it watches the VM while it runs (d239)' {
+    It 'start the run with administrator rights hidden, since it watches the VM while it runs' {
         $elevate = (Get-SourceAst -Path $script:launcher).Find({
                 $args[0] -is [System.Management.Automation.Language.CommandAst] -and $args[0].GetCommandName() -eq 'Start-Process' -and $args[0].Extent.Text -match 'RunAs'
             }, $true)

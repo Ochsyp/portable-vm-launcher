@@ -1,12 +1,15 @@
 <#
-  Starts the VM straight from this USB stick, using the hypervisor installed
-  on this PC: VMware Workstation if present, otherwise VirtualBox. No VM list is shown.
+  Starts the VM straight from this USB stick, with a hypervisor installed on this PC. With
+  Hypervisor 'Auto' it resumes a saved VM in the program that saved it, else takes VMware
+  Workstation when the PC has it and the VM has a .vmx, else VirtualBox; on Linux always
+  VirtualBox. No VM list is shown.
   Double-click "Start VM.cmd" (one folder up) to run it on Windows, or "Start VM.desktop" on
   Linux, where it runs as the user and the VM gets the stick's disk through the administrator
   password, once per plug-in.
 
   The VM boots this stick itself (raw disk). Before every start the launcher:
-    - asks for administrator rights (needed to give a VM a physical disk),
+    - on Windows asks for administrator rights (needed to give a VM a physical disk); on Linux
+      it runs as the user and asks for the administrator password once per plug-in,
     - checks the settings and names every setting that is wrong,
     - finds which disk number the stick has on this PC and checks that it really is
       this stick (MBR signature, size, partition layout) - otherwise nothing starts,
@@ -25,8 +28,8 @@
   Settings: ..\LauncherData\settings.psd1. Log: ..\LauncherData\logs\launcher.log, as "Log" in
   docs/reference.md describes it.
   -DryRun takes a real start's decisions and logs what would change, without changing a VM file
-  or starting anything; it adds to the log and may move a full or old-format log aside. It needs
-  administrator rights, as a real start has them.
+  or starting anything; it adds to the log and may move a full or old-format log aside. On
+  Windows it needs administrator rights, as a real start has them; on Linux it asks no password.
 #>
 # Show-Dialog and Show-Question load System.Windows.Forms with Add-Type before they use the
 # types, which the analyzer's compatibility profile cannot see: it lists only the assemblies that
