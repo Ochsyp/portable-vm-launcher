@@ -30,7 +30,9 @@ Such tests run in this order, and a step starts only after the one before it pas
 4. **The stick, one gated write at a time.** First copy its config text files to a folder on the PC
    outside the repository: the settings, `.vmx`, `.vbox`, `VirtualBox.xml` and the descriptors.
 
-Every check on the stick starts with the dry-run check below.
+Every check on the stick starts with the dry-run check below. If a step fails, put the previous
+launcher back ([Go back](install-and-update.md#go-back-to-the-previous-launcher)) and describe what
+happened in the pull request.
 
 ## Rules for the real stick
 
@@ -45,8 +47,13 @@ Every check on the stick starts with the dry-run check below.
 ## The dry-run check of a pull request
 
 `tools\Compare-StickDryRun.ps1` is the first part of every stick check. Run it from the clone at the
-pull request's pushed commit, with the stick plugged in, VMware and VirtualBox closed and no VM
-running:
+pull request's pushed commit. Before you run it:
+
+- plug the stick in, and let no VM run;
+- close VMware;
+- close VirtualBox a minute before, so that its background service has ended.
+
+The command:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Compare-StickDryRun.ps1 -Target X:\
@@ -129,7 +136,8 @@ For a change of the VM's size on this PC, for example, the entry is `'=> VM size
 ### Both programs
 
 `-AlsoVirtualBox` adds a second pair of dry runs with `Hypervisor` set to VirtualBox, for a pull
-request that touches that path.
+request that touches that path. Both pairs of dry runs must show no difference other than the
+expected changes.
 
 - The tool first keeps the settings' bytes in the output folder on the PC.
 - It writes the change through the launcher's safe write, and puts the bytes back after each
@@ -138,18 +146,29 @@ request that touches that path.
 
 ## Other checks a pull request may need
 
-The dry-run check covers no VM start. A pull request that needs more lists it, from these:
+The dry-run check covers no VM start. Most pull requests also run the read-only check, which must
+end with `RESULT: OK`. A pull request that needs more lists it, from these:
 
 - **The read-only check first.** When the real stick may disagree with its settings, run the
-  branch's `tools\Test-StickState.ps1` before anything is deployed. A "no" stops the check: nothing
-  is deployed until you decide which file is right. [The read-only check](reference.md#the-read-only-check)
+  branch's `tools\Test-StickState.ps1` before anything is deployed. Its lines on the VM's files,
+  host I/O cache, the bandwidth group and mounted partitions must say yes, none and 0, and it must
+  end with `RESULT: OK`. A "no" stops the check: nothing is deployed until you decide which file
+  is right. [The read-only check](reference.md#the-read-only-check)
   lists what it reports.
-- **The settings tool.** `tools\New-StickSettings.ps1 -Compare` must end with `RESULT: SAME`. Keys
+- **The settings tool.** `tools\New-StickSettings.ps1 -Compare` must end with `RESULT: SAME` and say
+  that host I/O cache is on. Keys
   set only in the stick's settings, such as `Hypervisor` or the optional disk keys, are listed by
   name and are no difference.
-- **A real start.** The owner starts the VM through `Start VM.cmd` in the program the pull request
-  names, uses the guest and shuts it down from inside. The log shows the lines the pull request
-  expects and exit code 0, and the read-only check afterwards says the disk files point at no disk.
+- **A real start.** With the guest's own hibernation off, the owner starts the VM through
+  `Start VM.cmd` in the program the pull request names, uses the guest and shuts it down from
+  inside. For VirtualBox, set `Hypervisor` for that start, then put the settings file back byte for
+  byte. Afterwards:
+  - the log shows the lines the pull request expects and exit code 0;
+  - no `.pvm-tmp` or `.pvm-old` file is below the stick folder;
+  - the read-only check says the disk files point at no disk.
+
+  VirtualBox rewrites the `.vbox` and `VirtualBox.xml` itself while the VM runs, so do not compare
+  them with earlier copies.
 - **A scratch copy for the lock and the administrator prompt.** Copy `src\Start-PortableVM.ps1` and
   `src\PortableVM.psm1` of the branch to `Launcher` in a temporary folder on the PC, beside an
   empty `LauncherData`, never on the stick. Every run there stops at the missing settings before it
@@ -164,6 +183,32 @@ $m = [System.Threading.Mutex]::new($false, 'Global\PortableVM-Launcher'); $m.Wai
 Start the scratch dry run as a new process (`powershell -NoProfile -ExecutionPolicy Bypass -File
 ... -DryRun`), never in the PowerShell that holds the lock: a thread may take a mutex it holds
 again, so there the dry run would not be busy. `$m.ReleaseMutex(); $m.Dispose()` releases it.
+
+What the scratch copy should show:
+
+- While the lock is held, the scratch script from a normal PowerShell shows the busy message
+  without an administrator prompt and exits with 1. An elevated scratch dry run stops as busy.
+- After the release, the dry run stops at the missing settings again.
+- A scratch dry run from a normal PowerShell stops with "A dry run needs administrator rights" and
+  exit code 1, without an administrator prompt.
+- With the scratch `launcher.log` set read-only, an elevated scratch dry run stops with "The
+  launcher cannot write its log ..." and exit code 1, and the file stays unchanged.
+
+To test a lock that a run left behind, keep a handle without taking it, in an elevated PowerShell:
+
+```text
+$k = [System.Threading.Mutex]::new($false, 'Global\PortableVM-Launcher')
+```
+
+Then let a new process take the lock and end without releasing it. The single quotes keep the
+outer PowerShell from expanding the `$` names:
+
+```text
+powershell -NoProfile -Command '$m = [System.Threading.Mutex]::new($false, ''Global\PortableVM-Launcher''); $null = $m.WaitOne(0)'
+```
+
+The next elevated scratch dry run logs that an earlier run ended without releasing the lock and
+that it took the lock over, then stops at the missing settings. `$k.Dispose()` ends the test.
 
 To compare dry runs by hand, drop the log prefixes, which end at the first two consecutive spaces,
 and the `Timings:` lines.

@@ -61,7 +61,8 @@ manager still does. The deploy itself runs on Windows only.
   whole stick, the Data partition included.
 - **Trust the launcher file once.** Until the file manager trusts it, it shows the file as
   `Start VM.desktop`, not "Start VM", and asks before it runs it. Thunar 4.20 offers "Mark As
-  Secure And Launch" there. A deploy that changes the file brings the question back once.
+  Secure And Launch" there. A deploy that leaves the file as it is keeps that trust; a deploy that
+  changes it brings the question back once.
 - **Start it as your own user, never with sudo.** VirtualBox would keep the VM's files as root's.
 - **The first start after each plug-in asks for the administrator password** in the system's
   "Authenticate" window with Cancel and Authenticate. It gives your user access to the stick's
@@ -109,7 +110,7 @@ With the GitHub CLI, `gh attestation verify <zip> --repo Ochsyp/portable-vm-laun
 that GitHub Actions built the zip from this repository.
 
 The commands below run from the top of the unpacked folder. A clone of this repository works the
-same way.
+same way, and also holds the tests and the stick checks of a pull request.
 
 ## Set up a stick
 
@@ -237,7 +238,7 @@ common cases:
 
 | What you see | What to do |
 |---|---|
-| "Another run is in progress" | A start keeps the lock until the VM has ended. A second double-click while Windows asks for administrator rights asks again, then stops the same way. |
+| "Another run is in progress" | A start keeps the lock until the VM has ended. A second double-click while Windows asks for administrator rights, or a second later, asks again, then stops too. |
 | A question about a write that did not finish | A crash or a pulled stick cut off a write. No is the default and stops; Yes takes the one step it names. See [Writes that did not finish](docs/how-it-works.md#writes-that-did-not-finish). |
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran. The next start through the launcher sets it right. |

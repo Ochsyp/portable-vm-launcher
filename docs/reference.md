@@ -194,7 +194,7 @@ prefix: the local time to the millisecond, its UTC offset and the ID of the proc
 How to read it:
 
 - **The message** starts after the first two consecutive spaces. This holds for the older prefix
-  too, `yyyy-MM-dd HH:mm:ss` and two spaces.
+  of launchers before 1.0.0 too, `yyyy-MM-dd HH:mm:ss` and two spaces.
 - **A run** starts with `----- Start VM -----`, or `----- Start VM (dry run) -----`. It ends with a
   `Timings:` line, which gives each step's duration in milliseconds, and
   `----- End: exit code N -----`, or `----- End (dry run): exit code N -----`. A run with a start
