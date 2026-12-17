@@ -7,6 +7,12 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux the launcher reads the stick's identity again after the administrator password. A stick
+  pulled out while the password window was open stops the start before any write. If the password
+  gave access to another disk by then, the message says so.
+
 ### Changed
 
 - Repository standard 2.2.1: the copies and blocks of this release.

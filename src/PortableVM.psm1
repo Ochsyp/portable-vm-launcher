@@ -3611,20 +3611,22 @@ function Get-PvmVirtualBoxStorageProblem {
 # Give this user access to the stick's whole disk $Device on Linux, which the VM opens, unless the
 # user has it already: pkexec asks for the administrator password, and setfacl adds the user to
 # the device's ACL. Linux drops that entry when the stick is unplugged, so the password comes once
-# per plug-in. A dry run asks nothing and logs that a start would. Throws a stop when the password
-# was not given or not accepted, a program is missing or the access is still refused.
+# per plug-in. A dry run asks nothing and logs that a start would. Returns $true when it gave the
+# access, else $false. Throws a stop when the password was not given or not accepted, a program is
+# missing or the access is still refused.
 function Grant-PvmDiskAccess {
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][pscustomobject]$Context,
         [Parameter(Mandatory)][string]$Device
     )
     # Only a plain whole disk, such as /dev/sdb, gets an entry from root.
     if ($Device -cnotmatch '\A/dev/[A-Za-z0-9]+\z') { throw "The stick's disk $Device is no plain whole disk below /dev." }
-    if (Invoke-PvmTestDeviceAccess -Path $Device) { return }
+    if (Invoke-PvmTestDeviceAccess -Path $Device) { return $false }
     if ($Context.DryRun) {
         Write-PvmLog -Path $Context.LogPath -Message 'DRY RUN - would ask for the administrator password, for access to the stick''s disk'
-        return
+        return $false
     }
     $pkexec = Invoke-PvmFindProgram -Name 'pkexec'
     if (-not $pkexec) {
@@ -3660,6 +3662,7 @@ function Grant-PvmDiskAccess {
         throw (Get-PvmStopException -Message 'This PC still gives you no access to the USB stick''s disk after the administrator password. Unplug the stick, plug it in again, then start the VM again. Nothing was started.')
     }
     Write-PvmLog -Path $Context.LogPath -Message 'Access to the stick''s disk given until it is unplugged'
+    $true
 }
 
 # Return the message of the stop for a start in $Program, VMware or VirtualBox, when, on Windows,
@@ -5658,8 +5661,21 @@ function Invoke-PvmVirtualBox {
     # The record comes before the first write, so that the other system learns of this start even
     # when the launcher ends before it watches the VM; one that cannot be written stops the start.
     # On Linux the user gives the stick's disk to the VM with the administrator password, after every
-    # check and before the record and the first write.
-    if ($linux) { Grant-PvmDiskAccess -Context $Context -Device $Drive }
+    # check and before the record and the first write. The password window can wait for minutes, and
+    # a stick pulled meanwhile can leave its name to another disk, so the stick's identity is read
+    # once more after it. The same plug-in number before and after means the grant reached the
+    # stick. After a grant to another disk the stop says so: the launcher does not take the access
+    # back, which would ask for the password again; unplugging that disk or a restart ends it.
+    if ($linux) {
+        $granted = Grant-PvmDiskAccess -Context $Context -Device $Drive
+        try { Assert-PvmStickUnchanged -Context $Context }
+        catch {
+            $stop = Get-PvmStopMessage -ErrorRecord $_
+            if (-not $granted -or $null -eq $stop) { throw }
+            throw (Get-PvmStopException -Message (($stop -replace '\s*Nothing was started\.\z', '') +
+                    "`n`nThe administrator password gave your user access to $Drive, which may be another disk now, until that disk is unplugged or the PC restarts. Nothing was started."))
+        }
+    }
     if (-not $Context.DryRun) { Write-PvmVirtualBoxRecord -Context $Context -Version $version }
     $writing = ''
     try { foreach ($change in $changes) { $writing = $change.Path; Save-PvmFileChange -Change $change -LogPath $log -WhatIf:$Context.DryRun } }

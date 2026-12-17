@@ -742,13 +742,47 @@ Describe 'A VirtualBox start on Linux' {
         } -ParameterFilter { $FilePath -ceq '/usr/bin/pkexec' }
         $record = [IO.Path]::Combine($script:folder, 'LauncherData', 'state', 'virtualbox.txt')
         Mock -ModuleName PortableVM Write-PvmVirtualBoxRecord { $script:order += 'record' }
+        Mock -ModuleName PortableVM Assert-PvmStickUnchanged { $script:order += 'check' }
         if ($Exit -eq 0) {
             & $script:run | Should -BeExactly 'Started'
-            $script:order | Should -BeExactly @('password', 'record', 'write', 'start', 'watch')
+            $script:order | Should -BeExactly @('check', 'password', 'check', 'record', 'write', 'start', 'watch')
         } else {
             Get-TestStop $script:run | Should -BeExactly $Expect
-            $script:order | Should -BeExactly @('password')
+            $script:order | Should -BeExactly @('check', 'password')
             $record | Should -Not -Exist
+        }
+    }
+
+    It 'reads the stick once more after the password, and stops before the record and any write when it changed: <Name>' -ForEach @(
+        @{ Name = 'access given with the password'; Asked = $true }
+        @{ Name = 'access there already'; Asked = $false }
+    ) {
+        $script:access = -not $Asked
+        $script:checks = 0
+        Mock -ModuleName PortableVM Invoke-PvmTestDeviceAccess { $script:access }
+        Mock -ModuleName PortableVM Invoke-PvmFindProgram { "/usr/bin/$Name" }
+        Mock -ModuleName PortableVM Get-PvmEffectiveUserId { '1000' }
+        Mock -ModuleName PortableVM Invoke-PvmNative {
+            $script:order += 'password'
+            $script:access = $true
+            [pscustomobject]@{ ExitCode = 0; Output = '' }
+        } -ParameterFilter { $FilePath -ceq '/usr/bin/pkexec' }
+        Mock -ModuleName PortableVM Write-PvmVirtualBoxRecord { $script:order += 'record' }
+        # The check before the password passes; the one after it finds another plug-in.
+        Mock -ModuleName PortableVM Assert-PvmStickUnchanged {
+            $script:order += 'check'
+            $script:checks++
+            if ($script:checks -gt 1) { throw (Get-PvmStopException -Message "The stick changed while the launcher checked it, so no disk file was pointed at it. It was pulled out or plugged in again meanwhile.`n`nNothing was started.") }
+        }
+        $stop = Get-TestStop $script:run
+        $plain = "The stick changed while the launcher checked it, so no disk file was pointed at it. It was pulled out or plugged in again meanwhile.`n`nNothing was started."
+        if ($Asked) {
+            $stop | Should -BeExactly ("The stick changed while the launcher checked it, so no disk file was pointed at it. It was pulled out or plugged in again meanwhile.`n`n" +
+                'The administrator password gave your user access to /dev/sdq, which may be another disk now, until that disk is unplugged or the PC restarts. Nothing was started.')
+            $script:order | Should -BeExactly @('check', 'password', 'check')
+        } else {
+            $stop | Should -BeExactly $plain
+            $script:order | Should -BeExactly @('check', 'check')
         }
     }
 
