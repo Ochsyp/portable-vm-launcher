@@ -106,14 +106,19 @@ Then, in the stick folder:
 3. Move the launcher `.cmd` that the restored `Launcher` holds to the stick folder, over the one
    there. A deploy put it there, and the next deploy stops while `Launcher` holds it.
 
-After a migration, the restored `Launcher` still holds the old settings file, so the old launcher
-finds it. For an older version, deploy an older release, or that commit of a clone.
+Delete `Launcher.bad` once the older launcher works. Without a `Launcher.previous`, or for an older
+version, deploy an older release, or that commit of a clone.
+
+After a migration, `Launcher.previous` holds the old settings file, so the old launcher finds it
+there. A later deploy asks you to move that file away; a copy stays in
+`LauncherData\backups\legacy\Launcher`, from where you can put it back before you go back.
 
 ## Move the settings of an old launcher
 
 Early launchers, all older than 1.0.0, keep their settings in `Launcher\settings.psd1`. A stick
 whose settings are still there needs one deploy with `-MigrateSettings`. It refuses while a `Launcher.previous` exists: move that folder
-off the stick first, to a folder on the PC, and keep it until the migration is done. **Then try it with `-WhatIf`,** which prints the plan
+off the stick first, to a folder on the PC. It holds a launcher older than the one the migration
+keeps, so delete it once the new launcher works. **Then try it with `-WhatIf`,** which prints the plan
 and changes nothing:
 
 ```text

@@ -4,7 +4,7 @@
 #
 # Write LauncherData\settings.psd1 for a stick from the stick itself and its VM files, or compare
 # what it would write with the settings that are there. Run it in Windows PowerShell 5.1 from a
-# clone, with the stick plugged in:
+# clone or the unpacked release, with the stick plugged in:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
 # -Target is the folder that holds, or is to hold, Launcher and LauncherData; without it the tool
 # takes the one folder with a Launcher folder at a drive's root or one level below, so a new stick

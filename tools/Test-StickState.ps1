@@ -4,9 +4,9 @@
 #
 # A read-only check of the stick that can run at any time, needs no administrator rights and
 # changes nothing anywhere: it reads with the launcher's own module and writes no file. Run it in
-# Windows PowerShell 5.1 from a clone:
+# Windows PowerShell 5.1 from a clone or the unpacked release:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
-# or on Linux in PowerShell 7 from a clone, without the administrator password:
+# or on Linux in PowerShell 7 from either, without the administrator password:
 #   pwsh -NoProfile -File ./tools/Test-StickState.ps1 -Target /media/<user>/<stick>
 # -Target is the folder that holds Launcher and LauncherData; without it the tool takes the one
 # such folder at a drive's root or one level below, as tools\Compare-StickDryRun.ps1 does, and on

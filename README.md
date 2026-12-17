@@ -155,6 +155,11 @@ disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's 
 
 5. **Check the stick** with the read-only check below. It should end with `RESULT: OK`.
 
+On a new stick, the VM's disk file still points at the stick until the first start through the
+launcher has ended. Until then the read-only check reports it as needing attention, and a start
+from the VMware or VirtualBox window would reach the stick. Start the VM once through the
+launcher in each program you use, shut the guest down, and check again.
+
 To update the launcher later, unpack the new release and repeat steps 2 to 5.
 [Install and update](docs/install-and-update.md) says what the deploy keeps, what stops it, and
 how to go back to the previous launcher.
@@ -189,7 +194,7 @@ flowchart TD
 2. It points the disk file of the program it starts at the stick ("arms" it) and starts the VM.
 3. If the VM does not run within 60 seconds, it points the file away again and says so.
 4. Otherwise it stays in the background, hidden, and checks every 5 seconds whether the VM still
-   runs. Task Manager lists it as Windows PowerShell: leave it running.
+   runs. On Windows, Task Manager lists it as Windows PowerShell: leave it running.
 5. When the VM has ended, it points the disk file away from the stick ("disarms" it) and ends.
 
 [How it works](docs/how-it-works.md) lists every check and what each step writes.
@@ -247,12 +252,13 @@ common cases:
 
 | What you see | What to do |
 |---|---|
-| "Another run is in progress" | A start holds the lock until the VM ends. A double-click during the first administrator prompt, or a second later, brings a second prompt; that run then stops this way. |
+| "Another run is in progress" | A start holds the lock until the VM ends. A double-click during the first administrator prompt, or just after it, brings a second prompt; that run then stops this way. |
 | A question about a write that did not finish | A crash or a pulled stick cut off a write. No is the default and stops; Yes takes the one step it names. See [Writes that did not finish](docs/how-it-works.md#writes-that-did-not-finish). |
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
-| The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran. The next start through the launcher sets it right. |
+| The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off | Close VirtualBox, then run the settings tool with `-Compare -TurnOnHostIOCache`. The VM must have no saved state or snapshots. |
+| A stop because host I/O cache is off | On Windows, close VirtualBox, wait a minute for its background service to end, and run the settings tool with `-Compare -TurnOnHostIOCache`. The VM must have no saved state or snapshots. |
+| A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | With `Hypervisor = 'Auto'`, a start resumes a saved VM in the program that saved it. |
 | A stop because both programs hold a saved state | The message says which is newer. Discard the other in its own program. |

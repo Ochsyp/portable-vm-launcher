@@ -85,9 +85,9 @@ The launcher:
   - a VirtualBox call that fails.
 
   It waits up to 30 seconds, only for VirtualBox's background service of your own Windows session.
-- Asks before it resumes a saved state; see [Saved states](#saved-states).
 - Stops when the PC would keep less than 2 GB of its memory with the VM running; see
   [The VM's size](#the-vms-size).
+- Asks before it resumes a saved state; see [Saved states](#saved-states).
 - Checks every VM file it would change before it changes the first one.
 - Reads the stick's identity once more, right before it points the descriptor at the stick, and
   stops if the drive or the disk changed meanwhile.
@@ -151,7 +151,8 @@ VM running, and says why. It stops before it rewrites a VM file or asks about a 
 
 ## Arm, verify, watch
 
-While no VM runs, both disk files point at no disk ("disarmed"). Their raw-disk extents name the
+After the first start through the launcher, both disk files point at no disk while no VM runs
+("disarmed"). Their raw-disk extents name the
 device `\\.\PortableVM-disarmed`, or `/dev/PortableVM-disarmed` after a run on Linux, which does
 not exist. A VM started from VMware's or VirtualBox's own window, or with another disk in the
 stick's place, then finds no disk and writes nowhere.
@@ -159,6 +160,7 @@ stick's place, then finds no disk and writes nowhere.
 ```mermaid
 stateDiagram-v2
   [*] --> Disarmed
+  [*] --> LeftArmed: a new VM, never started through the launcher
   Disarmed --> Armed: start through the launcher, after the last identity check
   Armed --> Disarmed: the VM does not run within 60 s
   Armed --> Watching: the VM runs

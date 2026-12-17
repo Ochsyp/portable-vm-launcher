@@ -30,7 +30,14 @@ Such tests run in this order, and a step starts only after the one before it pas
 4. **The stick, one gated write at a time.** First copy its config text files to a folder on the PC
    outside the repository: the settings, `.vmx`, `.vbox`, `VirtualBox.xml` and the descriptors.
 
-Every check on the stick starts with the dry-run check below. If a step fails, put the previous
+Every check on the stick starts with the dry-run check below. A dry run on the stick still adds to
+the launcher's log and may move a full log aside. So the log is the one file a check may see
+change. Run the inventory tool before and after a check; every answer must stay the same:
+
+```text
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Get-StickInventory.ps1 -Root X:\
+```
+ If a step fails, put the previous
 launcher back ([Go back](install-and-update.md#go-back-to-the-previous-launcher)) and describe what
 happened in the pull request.
 
@@ -165,7 +172,14 @@ end with `RESULT: OK`. A pull request that needs more lists it, from these:
   byte. Afterwards:
   - the log shows the lines the pull request expects and exit code 0;
   - no `.pvm-tmp` or `.pvm-old` file is below the stick folder;
-  - the read-only check says the disk files point at no disk.
+  - the read-only check says the disk files point at no disk;
+  - the descriptor's extent lines equal those of a copy taken before, apart from the device names;
+  - its other lines differ only where the program keeps its own entries, the `CID` and `ddb.`
+    lines;
+  - its `.previous` copy below `LauncherData\backups` equals that earlier copy, disarmed, and a
+    first copy that was there before is unchanged;
+  - for a VM size change, the `.vmx` or `.vbox` holds the new size, and the next start logs
+    `VM size OK`.
 
   VirtualBox rewrites the `.vbox` and `VirtualBox.xml` itself while the VM runs, so do not compare
   them with earlier copies.
