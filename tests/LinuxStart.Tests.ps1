@@ -172,13 +172,13 @@ Describe 'Access to the stick''s disk on Linux' {
 
     It 'asks nothing and runs nothing when this user may open the disk' {
         $script:given = $true
-        & $script:grant
+        & $script:grant | Should -BeFalse
         Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly
         $script:log | Should -Not -Exist
     }
 
     It 'asks for the password once through pkexec, for this user''s access to that one device, and logs it' {
-        & $script:grant
+        & $script:grant | Should -BeTrue
         Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 1 -Exactly -ParameterFilter {
             $FilePath -ceq '/usr/bin/pkexec' -and ($ArgumentList -join '|') -ceq '/usr/bin/setfacl|-m|u:1000:rw|/dev/sdq'
         }
@@ -189,7 +189,7 @@ Describe 'Access to the stick''s disk on Linux' {
 
     It 'asks nothing in a dry run, and logs that a start would' {
         $script:context.DryRun = $true
-        & $script:grant
+        & $script:grant | Should -BeFalse
         Should -Invoke -CommandName Invoke-PvmNative -ModuleName PortableVM -Times 0 -Exactly
         Get-TestLog -Path $script:log | Should -BeExactly @('DRY RUN - would ask for the administrator password, for access to the stick''s disk')
         $script:context.WouldStop | Should -BeExactly ''

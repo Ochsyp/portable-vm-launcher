@@ -13,6 +13,12 @@ Each version is the GitHub release `vX.Y.Z`.
 - The README is short and in the standard's order; the details moved to three new pages in
   `docs/`: how it works, a reference, and install and update.
 
+### Fixed
+
+- On Linux the launcher reads the stick's identity again after the administrator password. A stick
+  pulled out while the password window was open stops the start before any write. If the password
+  gave access to another disk by then, the message says so.
+
 ## [1.0.1] - 2026-12-11
 
 ### Changed

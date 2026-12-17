@@ -90,7 +90,8 @@ The launcher:
 - Asks before it resumes a saved state; see [Saved states](#saved-states).
 - Checks every VM file it would change before it changes the first one.
 - Reads the stick's identity once more, right before it points the descriptor at the stick, and
-  stops if the drive or the disk changed meanwhile.
+  stops if the drive or the disk changed meanwhile. On Linux it reads it again after the
+  administrator password, since the password window can wait while the stick is pulled out.
 
 Then it changes the files:
 
@@ -171,7 +172,8 @@ stateDiagram-v2
 ```
 
 1. **Arm.** Only a start through the launcher points the disk file of the program it starts at the
-   stick, right after it reads the stick's identity once more.
+   stick, right after it reads the stick's identity once more. On Linux that read comes after the
+   administrator password.
 2. **Verify.** Within 60 seconds, VMware must run a `vmware-vmx` process for the VM's `.vmx`, or
    VirtualBox a VM process for its UUID. If not, the launcher points the disk file away again and
    says so.
