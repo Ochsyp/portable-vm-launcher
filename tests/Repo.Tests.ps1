@@ -211,9 +211,10 @@ Describe 'The release zip' {
         $unnamed | Should -BeNullOrEmpty
     }
 
-    It 'hold the launcher, the user tools and the shared stick tools, and none of the clone-only tools' {
+    It 'hold the launcher, the user tools, the shared stick tools and the user docs, and none of the clone-only tools' {
         foreach ($path in 'src/Start-PortableVM.ps1', 'src/PortableVM.psm1', 'tools/Deploy-PortableVM.ps1', 'tools/Get-StickInventory.ps1',
-            'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'tools/StickTools.ps1', 'Start VM.cmd', 'Start VM.desktop', 'VERSION') {
+            'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'tools/StickTools.ps1', 'Start VM.cmd', 'Start VM.desktop', 'VERSION',
+            'docs/how-it-works.md', 'docs/install-and-update.md', 'docs/reference.md') {
             $script:shipped | Should -Contain $path
         }
         foreach ($path in 'tools/Compare-StickDryRun.ps1', 'tools/Find-PrivateData.ps1', 'tests/Repo.Tests.ps1', 'CONTRIBUTING.md') {

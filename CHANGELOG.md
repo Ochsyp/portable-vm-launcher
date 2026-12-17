@@ -10,6 +10,8 @@ Each version is the GitHub release `vX.Y.Z`.
 ### Changed
 
 - Repository standard 2.2.1: the copies and blocks of this release.
+- The README is short and in the standard's order; the details moved to three new pages in
+  `docs/`: how it works, a reference, and install and update.
 
 ## [1.0.1] - 2026-12-11
 
