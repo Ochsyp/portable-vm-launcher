@@ -219,9 +219,9 @@ A crash or a pulled stick can leave a `.pvm-tmp` or `.pvm-old` beside the file. 
 version that does not read back, or an old one that cannot be removed; then the start stops before
 the VM starts.
 
-An old one, of a file or of a copy of it, may go by itself after the three tries, as
-when the program that held it lets go. That stops nothing when the file or copy holds exactly what
-was written; the log has a note.
+A `.pvm-old` that three tries could not remove may go later by itself, for example when the program
+that held it closes it. If the file or copy then holds exactly what was written, the start goes on,
+and the log has a note.
 
 ## Writes that did not finish
 
@@ -230,7 +230,8 @@ one of its copies below `LauncherData\backups`. It names the one step to take, s
 `.pvm-tmp` or renaming the `.pvm-old` back. The step keeps the version from before that write, with
 two exceptions:
 
-- **Beside a copy whose `.pvm-old` repeats its file as it is now,** it keeps the copy. When that
+- **When a backup copy's `.pvm-old` is identical to the VM file as it is now,** it keeps the backup
+  copy. When that
   file is missing or cannot be read, it asks for the file first rather than guess.
 - **Beside a raw-disk descriptor that is exactly its `.pvm-old` pointed away from the stick,** byte
   for byte, it keeps the descriptor and removes the `.pvm-old`, which names the stick's disk. When

@@ -37,7 +37,7 @@ Its options:
 
 | Option | What it does |
 |---|---|
-| `-Compare` | Writes nothing on the stick. Names the keys that differ from the stick's settings, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. |
+| `-Compare` | Writes no settings on the stick. Names the keys that differ from the stick's settings, and keeps the file it would write below `%LOCALAPPDATA%\PortableVM\setup` on the PC. |
 | `-TurnOnHostIOCache` | Switches host I/O cache on for the VirtualBox controller that holds the stick's disk. See below. |
 
 On a stick that has settings, give `-Compare`: without it the tool stops at the settings file
@@ -93,7 +93,7 @@ tools marked "clone only" are not in the release zip.
 
 | Tool | What it does | Exit codes |
 |---|---|---|
-| `Start VM.cmd`, `Launcher\Start-PortableVM.ps1` | Starts the VM; `-DryRun` takes a start's decisions only | 0 when the VM started, already runs, or a dry run passed; else 1, also when another run is in progress |
+| `Launcher\Start-PortableVM.ps1`, which `Start VM.cmd` starts | Starts the VM; `-DryRun` takes a start's decisions only | 0 when the VM started, already runs, or a dry run passed; else 1, also when another run is in progress |
 | `tools\New-StickSettings.ps1` | Writes or compares the settings | 0 when it wrote the settings or they are the same; 1 when they differ or it wrote nothing; 2 when it cannot run |
 | `tools\Deploy-PortableVM.ps1` | Copies the launcher to the stick | 0 when done; 1 when it refused or failed |
 | `tools\Test-StickState.ps1` | The read-only check | 0 when nothing needs attention; 1 when something does; 2 when it cannot run |
@@ -101,7 +101,8 @@ tools marked "clone only" are not in the release zip.
 | `tools\Compare-StickDryRun.ps1` (clone only) | The stick check of a pull request | 0 when the check passed; 1 when it refused or failed |
 | `tools\Find-PrivateData.ps1` (clone only) | Looks for private values in the repository | 0 when clean; 1 on a finding; 2 when it cannot run |
 
-The script that asks for administrator rights returns 0 once it has asked, also when the request
+`Start VM.cmd` itself returns at once, before the launcher has run. The script that asks for
+administrator rights returns 0 once it has asked, also when the request
 was declined (the log says so). It returns 1 when another run held the lock.
 
 The inventory tool takes the stick folder as `-Root`, not `-Target`:
@@ -148,8 +149,8 @@ The result comes from the stick's state alone:
 
 - A disk file that does not point at the stick needs no attention, since the next start points it
   there.
-- A `Note:` line of the last run never turns the result, so read the kinds of the last run's lines
-  too.
+- A `Note:` line in the last run does not change the result line, so read the kinds of line listed
+  for the last run as well.
 
 ## Dry run
 

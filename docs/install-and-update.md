@@ -25,16 +25,21 @@ launcher's checks.
 
 ```mermaid
 flowchart TD
-  A[Deploy] --> B{Launcher folder on the stick?}
-  B -->|no| C[Install the launcher]
+  A[Deploy] --> K{Checks pass?}
+  K -->|no| X[Stop before the first change]
+  K -->|yes| B{Launcher folder on the stick?}
+  B -->|no| C[Install the launcher and Start VM.cmd]
   B -->|yes| D[Build Launcher.new and check every copy]
-  D -->|a check fails| X[Stop before the first change]
-  D -->|all pass| E[Launcher becomes Launcher.previous]
+  D -->|a copy differs| X
+  D -->|all pass| E[Launcher and its .cmd become Launcher.previous]
   E --> F[Launcher.new becomes Launcher]
-  F --> G[Remove the older copy, write Start VM.desktop]
+  F --> G[Remove the older copy]
+  C --> H[Write Start VM.desktop]
+  G --> H
 ```
 
-1. On a stick without a `Launcher` folder, it installs the launcher.
+1. It runs its checks first; [What stops a deploy](#what-stops-a-deploy) lists them. On a stick
+   without a `Launcher` folder, it then installs the launcher.
 2. Otherwise it builds the new launcher in `Launcher.new`, and checks every copy against the
    release before it changes anything.
 3. The old `Launcher` becomes `Launcher.previous`. An older launcher `.cmd` in the stick folder
@@ -88,7 +93,8 @@ Two more cases:
 Going back reaches one version: the one in `Launcher.previous`. **Shut down the VM first.** Then,
 in the stick folder:
 
-1. Rename `Launcher` to any other name.
+1. Rename `Launcher` to `Launcher.bad`. Avoid `Launcher.new` and `Launcher.previous.remove`: the
+   deploy treats those as its own.
 2. Rename `Launcher.previous` to `Launcher`.
 3. Move the old `.cmd` from it back to the stick folder, if it holds one. `Start VM.cmd` can stay.
 

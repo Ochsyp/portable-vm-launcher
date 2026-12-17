@@ -24,6 +24,8 @@ Keep these rules every time. Breaking one can damage the guest's file system on 
   included. A VirtualBox start stops when it is off.
 - **Keep the guest's own hibernation off.** A guest that hibernated with more memory may not wake
   with less.
+- **Inside the guest, a partition editor or a boot-loader install to the whole disk changes the
+  real stick.** Keep a copy of the boot area first; see [Boot area](docs/how-it-works.md#boot-area).
 - **Keep shared folders, drag and drop and a shared clipboard off** for this VM. The hypervisor
   runs with administrator rights, so these would act on the PC with them.
 
@@ -33,6 +35,7 @@ Keep these rules every time. Breaking one can damage the guest's file system on 
 |---|---|---|
 | System | Windows 10 or 11 with Windows PowerShell 5.1 | A Debian-based Linux |
 | Hypervisor | VMware Workstation or VirtualBox 7 | VirtualBox 7 |
+| Set up and update | Yes | No: the settings tool and the deploy run on Windows only |
 | Rights | Administrator rights on the PC | The administrator password, once per plug-in |
 | Other | — | See [On Linux](#on-linux) |
 
@@ -42,7 +45,9 @@ You need the hypervisor on each PC where you use the stick. The stick needs:
 - the VM's partitions first, then an NTFS partition called the Data partition, which holds the
   launcher and the VM's files;
 - a VM in VMware, in VirtualBox or in both, whose disk file is a raw-disk descriptor (`.vmdk`) on
-  the stick.
+  the stick;
+- for VMware, the lines `suspend.disabled = "TRUE"` and `uuid.action = "keep"` in the VM's `.vmx`;
+- for VirtualBox, "Use Host I/O Cache" on for the controller that holds the stick's disk.
 
 ### On Linux
 
@@ -119,9 +124,12 @@ the folder that holds, or is to hold, `Launcher` and `LauncherData`. It is the D
 root, or a folder one level below it; [Layout on the stick](docs/how-it-works.md#layout-on-the-stick)
 says what lies where.
 
+**Make sure `X:` is the stick's Data partition.** The settings name the disk that holds this
+folder, and a start then gives that whole disk to the VM. The tools refuse only the PC's own
+Windows disk.
+
 1. **Write the settings.** The settings tool reads the stick's identity and the VM's files, and
-   writes `LauncherData\settings.psd1`. It needs no administrator rights and changes nothing
-   else:
+   writes `LauncherData\settings.psd1`. It needs no administrator rights:
 
    ```text
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
@@ -215,8 +223,8 @@ It ends with one of these lines:
 | `RESULT: ATTENTION - <what needs it>` | 1 | Read what it names; [What can go wrong](#what-can-go-wrong) says what to do |
 | `RESULT: FAILED - <reason>` | 2 | The check could not run |
 
-A `Note:` line of the last run never turns the result, so read the kinds of the last run's lines
-too. [The read-only check](docs/reference.md#the-read-only-check) lists everything it reports.
+A `Note:` line in the last run does not change the result line, so read the kinds of line listed
+for the last run as well. [The read-only check](docs/reference.md#the-read-only-check) lists everything it reports.
 
 ### Try a start without starting: the dry run
 
@@ -238,7 +246,7 @@ common cases:
 
 | What you see | What to do |
 |---|---|
-| "Another run is in progress" | A start keeps the lock until the VM has ended. A second double-click while Windows asks for administrator rights, or a second later, asks again, then stops too. |
+| "Another run is in progress" | A start holds the lock until the VM ends. A double-click during the first administrator prompt, or a second later, brings a second prompt; that run then stops this way. |
 | A question about a write that did not finish | A crash or a pulled stick cut off a write. No is the default and stops; Yes takes the one step it names. See [Writes that did not finish](docs/how-it-works.md#writes-that-did-not-finish). |
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran. The next start through the launcher sets it right. |
