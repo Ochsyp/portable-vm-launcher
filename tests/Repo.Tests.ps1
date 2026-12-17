@@ -197,6 +197,20 @@ Describe 'The release zip' {
         }
     }
 
+    It 'name in ci/release-check every file that stays out, so the check fails if one comes back' {
+        # The patterns of release-check's case branch that refuses a clone-only file. A case
+        # pattern's * also matches a slash, as -like does.
+        $text = [IO.File]::ReadAllText((Join-Path $script:repoRoot 'ci/release-check'))
+        $branch = [regex]::Match($text, '(?s)case \$file in\s+(.+?)\)\s+fail "the zip holds')
+        $branch.Success | Should -BeTrue
+        $patterns = @($branch.Groups[1].Value -split '\|' | ForEach-Object { $_.Replace('\', '').Trim() } | Where-Object { $_ })
+        $unnamed = @($script:tracked | Where-Object { $script:shipped -notcontains $_ } | Where-Object {
+                $file = $_
+                -not ($patterns | Where-Object { $file -like $_ })
+            })
+        $unnamed | Should -BeNullOrEmpty
+    }
+
     It 'hold the launcher, the user tools and the shared stick tools, and none of the clone-only tools' {
         foreach ($path in 'src/Start-PortableVM.ps1', 'src/PortableVM.psm1', 'tools/Deploy-PortableVM.ps1', 'tools/Get-StickInventory.ps1',
             'tools/Test-StickState.ps1', 'tools/New-StickSettings.ps1', 'tools/StickTools.ps1', 'Start VM.cmd', 'Start VM.desktop', 'VERSION') {
