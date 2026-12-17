@@ -145,6 +145,46 @@ Describe 'A test disk on Linux' -Tag 'LoopDisk' {
         ($again -join "`n") | Should -Match 'file for file the commit this deploy would write, so nothing was changed'
     }
 
+    It 'takes the settings tool, which writes the stick''s settings once and then finds them the same: <Kind>' -ForEach @($script:sticks | Where-Object { $_.Kind -ne 'ext4-readonly' }) {
+        . (Join-Path $script:repoRoot 'tools/New-StickSettings.ps1')
+        # A new stick in a folder of its own: both VMs and their disk files, no settings.
+        $folder = Join-Path $Mount ([guid]::NewGuid().ToString('N'))
+        $descriptor = (@('# Disk DescriptorFile', 'version=1', 'createType="fullDevice"', '', 'RW 126976 FLAT "\\.\PhysicalDrive99" 0', '', 'ddb.adapterType = "ide"', '') -join "`r`n")
+        $files = @{
+            'VMware/Test VM.vmx'                = (@('config.version = "8"', 'uuid.action = "keep"', 'suspend.disabled = "TRUE"', 'scsi0:0.fileName = "stick.vmdk"', 'scsi0:0.present = "TRUE"', '') -join "`r`n")
+            'VMware/stick.vmdk'                 = $descriptor
+            'VirtualBox/Test VM/stick.vmdk'     = $descriptor
+            'VirtualBox/Test VM/Test VM.vbox'   = (@('<?xml version="1.0"?>', '<VirtualBox xmlns="http://www.virtualbox.org/" version="1.19-linux">',
+                    '  <Machine uuid="{5ca1ab1e-0000-4000-8000-000000000001}" name="Test VM" OSType="Debian_64">',
+                    '    <MediaRegistry><HardDisks><HardDisk uuid="{5ca1ab1e-0000-4000-8000-000000000002}" location="stick.vmdk" format="VMDK"/></HardDisks></MediaRegistry>',
+                    '    <Hardware><StorageControllers><StorageController name="SATA" type="AHCI" useHostIOCache="true">',
+                    '      <AttachedDevice type="HardDisk" port="0" device="0"><Image uuid="{5ca1ab1e-0000-4000-8000-000000000002}"/></AttachedDevice>',
+                    '    </StorageController></StorageControllers></Hardware>', '  </Machine>', '</VirtualBox>', '') -join "`n")
+            'VirtualBox/VirtualBox.xml'         = (@('<?xml version="1.0"?>', '<VirtualBox xmlns="http://www.virtualbox.org/" version="1.12-linux"/>', '') -join "`n")
+        }
+        foreach ($name in $files.Keys) {
+            $path = Join-Path $folder $name
+            $null = [IO.Directory]::CreateDirectory((Split-Path $path))
+            [IO.File]::WriteAllText($path, $files[$name])
+        }
+        $run = @{ RepositoryPath = $script:repoRoot; Target = $folder; OutputRoot = (Join-Path $env:RUNNER_TEMP 'setup-runs'); Now = [datetimeoffset]::new(2026, 12, 17, 9, 30, 0, [TimeSpan]::Zero) }
+        $result = Invoke-StickSetup @run
+        $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+        $result.Lines[-1] | Should -BeExactly 'RESULT: WRITTEN - LauncherData\settings.psd1'
+        $settings = Join-Path $folder 'LauncherData/settings.psd1'
+        $written = Import-PvmSetting -Path $settings
+        foreach ($key in $script:settings.Keys) { "$($written[$key])" | Should -BeExactly "$($script:settings[$key])" }
+        $written['VirtualBoxHome'] | Should -BeExactly 'VirtualBox'
+        $written['VirtualBoxVbox'] | Should -BeExactly 'VirtualBox\Test VM\Test VM.vbox'
+        $written['VMwareVmx'] | Should -BeExactly 'VMware\Test VM.vmx'
+        # The file is the user's, so the launcher, which runs as the user, can read and keep it.
+        (& stat -c '%u' -- $settings) | Should -Be (& id -u)
+        ($result.Lines -join "`n") | Should -Not -Match ([regex]::Escape($Mount))
+        $compared = Invoke-StickSetup @run -Compare
+        $compared.ExitCode | Should -Be 0 -Because ($compared.Lines -join "`n")
+        $compared.Lines[-1] | Should -BeExactly 'RESULT: SAME - every key the tool would write equals the stick''s settings'
+    }
+
     It 'refuses a write on a read-only mount and says why' {
         $mount = (@(Get-Content -LiteralPath $env:PVM_LOOP_DISK | Where-Object { $_ -like "ext4-readonly`t*" })[0] -split "`t")[1]
         $thrown = try { $null = Write-PvmFile -Path (Join-Path $mount 'a.vmdk') -Bytes ([byte[]](1)) } catch { $_ }

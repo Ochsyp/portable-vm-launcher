@@ -6,9 +6,12 @@
 # what it would write with the settings that are there. Run it in Windows PowerShell 5.1 from a
 # clone or the unpacked release, with the stick plugged in:
 #   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
+# or on Linux in PowerShell 7 from either, as your own user, not as root:
+#   pwsh -NoProfile -File ./tools/New-StickSettings.ps1 -Target /media/<user>/<stick>
 # -Target is the folder that holds, or is to hold, Launcher and LauncherData; without it the tool
-# takes the one folder with a Launcher folder at a drive's root or one level below, so a new stick
-# without a launcher needs -Target. It reads the stick's identity as the launcher checks it (the
+# takes the one folder with a Launcher folder at a drive's root or one level below, on Linux at the
+# root of a disk mounted below /media or /run/media or one level below it, so a new stick without
+# a launcher needs -Target. It reads the stick's identity as the launcher checks it (the
 # MBR signature, the number of 512-byte sectors and the Data partition that holds the folder),
 # finds the one .vmx, .vbox and VirtualBox.xml below the folder, or those that -VMwareVmx,
 # -VirtualBoxVbox and -VirtualBoxHome name, and checks with the launcher's own module that the
@@ -16,15 +19,18 @@
 # and the VM's UUID are not written: the launcher reads them from the .vmx and the .vbox.
 # It writes the file only when there is none, through the launcher's safe write, and never
 # replaces one. With -Compare it writes nothing on the stick: it writes the file it would make to
-# a run folder below %LOCALAPPDATA%\PortableVM\setup on this PC and names the keys that differ
-# from the stick's settings, also a disk file or UUID there that the VM's files contradict.
-# The tool also reports whether host I/O cache is on for the VirtualBox controller that holds the
-# stick disk; with it off, VirtualBox takes the stick's volumes away from Windows. With
+# a run folder on this PC, below %LOCALAPPDATA%\PortableVM\setup on Windows and below
+# $XDG_STATE_HOME/PortableVM/setup (else ~/.local/state/PortableVM/setup) on Linux, and names the
+# keys that differ from the stick's settings, also a disk file or UUID there that the VM's files
+# contradict. The tool also reports whether host I/O cache is on for the VirtualBox controller
+# that holds the stick disk; with it off, VirtualBox takes the stick's volumes away from Windows,
+# and the launcher stops a start with VirtualBox on either system. With
 # -TurnOnHostIOCache it switches it on: one attribute in the .vbox, through the safe write, with
 # the launcher's copies of the .vbox below LauncherData\backups, and only while VirtualBox and its
 # background service are closed and the VM has no saved state and no snapshots. That is the one
 # change it makes on the stick besides a new settings file, also with -Compare.
-# It needs no administrator rights, runs no program and starts no VM. Each line names a check and
+# It needs no administrator rights and starts no VM. On Windows it runs no program; on Linux only
+# findmnt and lsblk, which tell the stick's disk, and sync after a write. Each line names a check and
 # a kind, a yes or no, a count or a key's name, never a value from the stick. The last line is
 # "RESULT: WRITTEN", "SAME", "DIFFERENT", "NOT WRITTEN - <why>" or "FAILED - <why>", with exit
 # code 0 (written, same), 1 (different, not written) or 2 (failed).
@@ -71,6 +77,19 @@ function Save-SetupFile {
         [Parameter(Mandatory)][byte[]]$Bytes
     )
     [IO.File]::WriteAllBytes($Path, $Bytes)
+}
+
+# Return the folder on this PC below which -Compare keeps its runs: on Linux PortableVM/setup below
+# $XDG_STATE_HOME, or below ~/.local/state when that is not set or not an absolute path, as the XDG
+# rules say; elsewhere PortableVM\setup below %LOCALAPPDATA%. The module must be imported.
+function Get-SetupOutputRoot {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+    if (-not (Test-PvmLinuxHost)) { return (Join-Path $env:LOCALAPPDATA 'PortableVM\setup') }
+    $state = $env:XDG_STATE_HOME
+    if (-not $state -or -not $state.StartsWith('/')) { $state = Join-Path $HOME '.local/state' }
+    Join-Path $state 'PortableVM/setup'
 }
 
 # Switch host I/O cache on for the storage controller $Controller of the .vbox $Vbox on the stick
@@ -134,8 +153,9 @@ function Find-SetupStick {
     }
 }
 
-# Return the paths, relative to the stick folder $Root, of the files named *$Extension (or named
-# $Name) below it, outside the launcher's own folders and the folders Windows keeps there.
+# Return the paths, relative to the stick folder $Root and with \ as separator, of the files named
+# *$Extension (or named $Name) below it, outside the launcher's own folders and the folders Windows
+# keeps there.
 function Find-SetupFile {
     [CmdletBinding()]
     [OutputType([string])]
@@ -145,11 +165,12 @@ function Find-SetupFile {
         [string]$Name
     )
     $own = @('Launcher', 'Launcher.new', 'Launcher.previous', 'Launcher.previous.remove', 'LauncherData', 'LauncherData.new') + $CompareSkippedNames
-    $below = $Root.TrimEnd('\') + '\'
+    $below = $Root.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     foreach ($item in @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue | Where-Object { $own -notcontains $_.Name })) {
         $files = if ($item.PSIsContainer) { @(Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue) } else { @($item) }
         foreach ($file in $files) {
-            if (($Extension -and $file.Extension -eq $Extension) -or ($Name -and $file.Name -eq $Name)) { $file.FullName.Substring($below.Length) }
+            # The settings part names with \, as on Windows, so that both systems write the same file.
+            if (($Extension -and $file.Extension -eq $Extension) -or ($Name -and $file.Name -eq $Name)) { $file.FullName.Substring($below.Length).Replace('/', '\') }
         }
     }
 }
@@ -178,7 +199,8 @@ function Select-SetupPath {
     }
     if ($Found.Count -ne 1) { throw (ConvertTo-SetupRefusal -Reason "found $($Found.Count) $What files below the stick folder; name $(if ($Folder) { 'VirtualBox''s home folder' } else { 'the VM''s' }) with $Parameter") }
     if ($Folder) {
-        $parent = Split-Path $Found[0]
+        # Split-Path gives / on Linux.
+        $parent = (Split-Path $Found[0]).Replace('/', '\')
         if (-not $parent) { throw (ConvertTo-SetupRefusal -Reason "$What lies in the stick folder itself; VirtualBox's home must be a folder below it") }
         return $parent
     }
@@ -257,7 +279,15 @@ function Invoke-StickSetup {
             Add-SetupLine '  stick folder: given'
         }
         $Target = [IO.Path]::GetFullPath($Target)
-        if ($Target.Length -gt 3) { $Target = $Target.TrimEnd('\') }
+        if ($Target.Length -gt 3) { $Target = $Target.TrimEnd('\', '/') }
+        $linux = Test-PvmLinuxHost
+        if ($linux) {
+            # Files that root writes on the stick would be root's, and the launcher could not
+            # replace them.
+            $uid = Get-PvmEffectiveUserId
+            if ($uid -eq '0') { throw (ConvertTo-SetupRefusal -Reason 'the tool runs as root; run it as your own user, so that the files it writes are yours') }
+            if ($uid -cnotmatch '\A[1-9][0-9]*\z') { throw (ConvertTo-SetupRefusal -Reason 'the tool cannot tell which user runs it') }
+        }
         # A new stick has no launcher yet: the deploy tool needs the settings first.
         $launcher = Join-Path $Target 'Launcher'
         $paths = Get-PvmDataPath -LauncherPath $launcher
@@ -265,15 +295,26 @@ function Invoke-StickSetup {
         if (-not $Compare -and $there) { throw (ConvertTo-SetupRefusal -Reason 'LauncherData\settings.psd1 is there already, and the tool never replaces it; compare them with -Compare') }
         if ($Compare -and -not $there) { throw (ConvertTo-CompareStop -Reason 'the stick has no LauncherData\settings.psd1 to compare with') }
 
-        # The stick, as the launcher checks it.
-        # Windows only: the tool finds the stick's disk by the folder's drive letter.
-        $location = if (Test-PvmWindowsHost) { Get-PvmStickLocation -LauncherPath $launcher -Root $Target } else { $null }
-        if (-not $location) { throw (ConvertTo-CompareStop -Reason 'the tool finds the stick''s disk only by a drive letter on Windows') }
-        try { $stick = Get-PvmStickDevice -Location $location -Names @{ VM = $null; Guest = $null } }
-        catch { throw (ConvertTo-CompareStop -Reason 'Windows did not say which disk the folder is on') }
+        # The stick, as the launcher checks it: on Windows by the folder's drive letter, on Linux by
+        # the mount that holds the folder.
+        $stick = $null
+        try {
+            $location = Get-PvmStickLocation -LauncherPath $launcher -Root $Target
+            if ($location) { $stick = Get-PvmStickDevice -Location $location -Names @{ VM = $null; Guest = $null } }
+        } catch {
+            $reason = if ($linux) { 'Linux did not say which disk the folder is on; the tool needs Linux 5.15 and util-linux 2.38 or newer' } else { 'Windows did not say which disk the folder is on' }
+            throw (ConvertTo-CompareStop -Reason $reason)
+        }
+        if (-not $location) {
+            $reason = if ($linux) { 'the stick folder is not on a partition of a disk that Linux mounted' } else { 'the tool finds the stick''s disk only by a drive letter on Windows' }
+            throw (ConvertTo-CompareStop -Reason $reason)
+        }
         $disk = $stick.Disk
         if ($disk.PartitionStyle -ne 'MBR' -or $disk.LogicalSectorSize -ne 512) { throw (ConvertTo-SetupRefusal -Reason 'the stick is no MBR disk with 512-byte sectors, which the launcher needs') }
-        if ($disk.IsBoot -or $disk.IsSystem) { throw (ConvertTo-SetupRefusal -Reason 'the disk the folder is on is this PC''s Windows disk') }
+        if ($disk.IsBoot -or $disk.IsSystem) {
+            $reason = if ($linux) { 'the disk the folder is on holds this PC''s running Linux system' } else { 'the disk the folder is on is this PC''s Windows disk' }
+            throw (ConvertTo-SetupRefusal -Reason $reason)
+        }
         Add-SetupLine '  stick identity: read'
 
         # The VM files below the stick folder.
@@ -341,7 +382,7 @@ function Invoke-StickSetup {
         }
 
         # Host I/O cache for the controller that holds the stick disk, switched on when asked.
-        if (-not $OutputRoot) { $OutputRoot = Join-Path $env:LOCALAPPDATA 'PortableVM\setup' }
+        if (-not $OutputRoot) { $OutputRoot = Get-SetupOutputRoot }
         $run = Join-Path $OutputRoot $Now.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
         $cache = if ($files.HostIOCache -eq 'true') { 'yes' } else { 'no' }
         $cacheNote = ''
