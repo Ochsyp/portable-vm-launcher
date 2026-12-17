@@ -130,7 +130,7 @@ With `VmSizing = 'Auto'`, the default, the launcher sizes the VM to the PC in th
 
 | | Auto gives | Limits |
 |---|---|---|
-| CPUs | all but one core, or all but two threads | 2 to `VmMaxCpus` (default 8) |
+| CPUs | the PC's cores minus one, or its threads minus two, whichever is fewer | 2 to `VmMaxCpus` (default 8) |
 | Memory | half the PC's memory, and no more than leaves the PC 6 GB | 4 to `VmMaxMemoryGB` (default 16) GB; the 4 GB floor wins on a small PC |
 
 - It writes the `.vmx` or the `.vbox` only when the size differs, with copies as for any rewrite.
@@ -151,8 +151,8 @@ VM running, and says why. It stops before it rewrites a VM file or asks about a 
 
 ## Arm, verify, watch
 
-After the first start through the launcher, both disk files point at no disk while no VM runs
-("disarmed"). Their raw-disk extents name the
+While no VM runs, the disk file of each program points at no disk ("disarmed"), once the VM has run
+through the launcher in that program. Their raw-disk extents name the
 device `\\.\PortableVM-disarmed`, or `/dev/PortableVM-disarmed` after a run on Linux, which does
 not exist. A VM started from VMware's or VirtualBox's own window, or with another disk in the
 stick's place, then finds no disk and writes nowhere.
@@ -160,7 +160,7 @@ stick's place, then finds no disk and writes nowhere.
 ```mermaid
 stateDiagram-v2
   [*] --> Disarmed
-  [*] --> LeftArmed: a new VM, never started through the launcher
+  [*] --> LeftArmed: a new VM, never started through the launcher in this program
   Disarmed --> Armed: start through the launcher, after the last identity check
   Armed --> Disarmed: the VM does not run within 60 s
   Armed --> Watching: the VM runs

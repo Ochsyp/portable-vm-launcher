@@ -43,9 +43,10 @@ flowchart TD
 2. Otherwise it builds the new launcher in `Launcher.new`, and checks every copy against the
    release before it changes anything.
 3. The old `Launcher.previous` becomes `Launcher.previous.remove`, and the old `Launcher` becomes
-   `Launcher.previous`. The launcher `.cmd` in the stick folder, `Start VM.cmd` or an older one,
-   moves in there too, and the new `Start VM.cmd` takes its place.
-4. The new launcher takes the place of `Launcher`.
+   `Launcher.previous`.
+4. The new launcher takes the place of `Launcher`. Then the launcher `.cmd` in the stick folder,
+   `Start VM.cmd` or an older one, moves into `Launcher.previous`, and the new `Start VM.cmd` takes
+   its place.
 5. It removes the launcher copy that the new `Launcher.previous` replaced, and writes
    `Start VM.desktop`.
 
@@ -106,7 +107,9 @@ Then, in the stick folder:
 3. Move the launcher `.cmd` that the restored `Launcher` holds to the stick folder, over the one
    there. A deploy put it there, and the next deploy stops while `Launcher` holds it.
 
-Delete `Launcher.bad` once the older launcher works. Without a `Launcher.previous`, or for an older
+Before you start the VM, run a dry run of the restored launcher, as the README's dry run says: it
+shows whether the launcher takes your settings. Delete `Launcher.bad` once the older launcher
+works. Without a `Launcher.previous`, or for an older
 version, deploy an older release, or that commit of a clone.
 
 After a migration, `Launcher.previous` holds the old settings file, so the old launcher finds it
@@ -148,5 +151,7 @@ The code swap comes last, so the old launcher works until then.
   differ by then, it names the settings that differ and asks you to make the files agree first.
 - **If it stops later,** do what its message says; the new launcher is in place by then.
 - **To undo a migration that stopped before the code swap:** if it moved nothing yet, rename
-  `LauncherData`. If it moved something, also move the log from `LauncherData\logs` and the copies
-  from `LauncherData\backups\legacy` back by hand. The descriptor copies there are disarmed.
+  `LauncherData` to `LauncherData.bad`. If it moved something, also move back by hand the log from
+  `LauncherData\logs` to `Launcher\launcher.log`, and the copies from
+  `LauncherData\backups\legacy` to their places beside the VM files. The descriptor copies there
+  are disarmed.

@@ -44,7 +44,8 @@ You need the hypervisor on each PC where you use the stick. The stick needs:
 - an MBR partition table and 512-byte sectors;
 - the VM's partitions first, then an NTFS partition called the Data partition, which holds the
   launcher and the VM's files;
-- a VM in VMware, in VirtualBox or in both, whose disk file is a raw-disk descriptor (`.vmdk`) on
+- the VM in both VMware and VirtualBox: the settings need its `.vmx` and its `.vbox`, and a start
+  stops when either is missing. In each, its disk file is a raw-disk descriptor (`.vmdk`) on
   the stick;
 - for VMware, the lines `suspend.disabled = "TRUE"` and `uuid.action = "keep"` in the VM's `.vmx`;
 - for VirtualBox, "Use Host I/O Cache" on for the controller that holds the stick's disk.
@@ -129,14 +130,14 @@ folder, and a start then gives that disk to the VM. The tools refuse only the PC
 disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's name and size.
 
 1. **Write the settings.** The settings tool reads the stick's identity and the VM's files, and
-   writes `LauncherData\settings.psd1`. It needs no administrator rights:
+   writes `LauncherData\settings.psd1`. It needs no administrator rights. On a stick that already
+   has settings, add `-Compare`: then it writes no settings and names the keys that differ.
 
    ```text
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\New-StickSettings.ps1 -Target X:\
    ```
 
-   On a stick that already has settings, add `-Compare`: it writes no settings on the stick and
-   names the keys that differ. [Settings](docs/reference.md#settings) lists every key and the tool's
+   [Settings](docs/reference.md#settings) lists every key and the tool's
    other options.
 2. **Shut down every VM on the PC.** The deploy refuses while a VM runs.
 3. **Try the deploy first with `-WhatIf`.** It runs every check and says what it would change and
@@ -153,12 +154,15 @@ disk. In PowerShell, `Get-Partition -DriveLetter X | Get-Disk` shows the disk's 
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Deploy-PortableVM.ps1 -Target X:\
    ```
 
-5. **Check the stick** with the read-only check below. It should end with `RESULT: OK`.
+5. **Check the stick** with the read-only check below. On a new stick it ends with
+   `RESULT: ATTENTION` for each disk file that still points at the stick; otherwise it should end
+   with `RESULT: OK`.
 
-On a new stick, the VM's disk file still points at the stick until the first start through the
-launcher has ended. Until then the read-only check reports it as needing attention, and a start
-from the VMware or VirtualBox window would reach the stick. Start the VM once through the
-launcher in each program you use, shut the guest down, and check again.
+On a new stick, each program's disk file points at the stick until the first start through the
+launcher in that program has ended. Until then a start from that program's own window would reach
+the stick. Start the VM once through the launcher in each program, and shut the guest down. For
+the VirtualBox start on a PC with both programs, set `Hypervisor = 'VirtualBox'` in the settings,
+and set it back afterwards. Then check again.
 
 To update the launcher later, unpack the new release and repeat steps 2 to 5.
 [Install and update](docs/install-and-update.md) says what the deploy keeps, what stops it, and
@@ -260,7 +264,7 @@ common cases:
 | A stop because host I/O cache is off | On Windows, close VirtualBox, wait a minute for its background service to end, and run the settings tool with `-Compare -TurnOnHostIOCache`. The VM must have no saved state or snapshots. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
-| A stop because the other program holds a saved state | With `Hypervisor = 'Auto'`, a start resumes a saved VM in the program that saved it. |
+| A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |
 | A stop because both programs hold a saved state | The message says which is newer. Discard the other in its own program. |
 | A stop for too little memory | The PC would keep less than 2 GB with the VM running. Use a PC with more memory; see [The VM's size](docs/how-it-works.md#the-vms-size). |
 | A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out; the next run then takes the lock. While a VM runs, that process is the watch: leave it running. |
