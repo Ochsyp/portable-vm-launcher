@@ -7,6 +7,14 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-17
+
+A small release. On Linux a start now checks the stick again after the administrator password,
+so a stick pulled out while the password window was open stops the start before any write. The
+documents are shorter, with the details on three new pages in `docs/`. To get the fix on a stick,
+update it as the README's Set up a stick says: unpack this release and repeat its steps 2 to 5
+on Windows. The settings stay as they are.
+
 ### Changed
 
 - Repository standard 2.2.1: the copies and blocks of this release.
@@ -221,6 +229,7 @@ the pages in `docs/` hold the rules in full.
 - A second launcher writing the log no longer fails, and a log error no longer hides the message
   box.
 
-[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Ochsyp/portable-vm-launcher/releases/tag/v1.0.0
