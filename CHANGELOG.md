@@ -36,7 +36,8 @@ Each version is the GitHub release `vX.Y.Z`.
 ## [1.0.0] - 2026-12-11
 
 The first release. "Before" below means the launcher that sticks ran before this repository's
-redesign. Where an entry names a README section, that section has the rule in full.
+redesign. The README sections the entries name are those of this release; today the README and
+the pages in `docs/` hold the rules in full.
 
 ### Migration
 

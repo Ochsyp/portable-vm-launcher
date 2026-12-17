@@ -17,8 +17,9 @@ Never paste a real `settings.psd1`, `launcher.log`, `launcher-*.log`, `.vmx`, `.
 ## Trust model
 
 - **The stick must be trusted and under your physical control.** The launcher runs from it as
-  administrator. So whoever can write to the stick decides what runs as administrator on each PC
-  it is plugged into.
+  administrator on Windows, and on Linux as the user who gives it the administrator password. So
+  whoever can write to the stick decides what runs with those rights on each PC it is plugged
+  into.
 - **The launcher checks no signature or hash of its own files.** Only a check stored on each PC
   could, and a later version may add one. The execution policy does not change this, since anyone
   who can change the script can change `Start VM.cmd` as well.

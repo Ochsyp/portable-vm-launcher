@@ -151,7 +151,8 @@ sh .github/standard/bin/standard-check --local
   that installs it for the current user.
 - Locally a test may skip, as one does while a VM runs on the PC. CI runs every test and fails on a
   skipped one (`-FailOnSkip`).
-- `bats .github/standard/tests/FILE.bats` runs a suite of the standard, one file at a time.
+- `bats .github/standard/tests/FILE.bats` runs a suite of the standard, one file at a time; on
+  Windows in Git Bash.
 
 CI runs the standard's checks and three stages of this repository:
 

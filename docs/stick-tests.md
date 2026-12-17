@@ -22,24 +22,46 @@ Such tests run in this order, and a step starts only after the one before it pas
 1. **Scratch VMs** on the development PC, with no raw disk, for hypervisor settings such as
    `suspend.disabled`.
 2. **A VHDX test disk.** Create a small, fixed-size VHDX in Disk Management (*Action > Create
-   VHD*). Initialise it as MBR and partition it like a stick: a small partition for the guest, then
-   an NTFS Data partition. Attach it with `Mount-DiskImage` in an elevated PowerShell; Windows then
-   gives it a `PhysicalDriveN` like a USB disk. Detach it with `Dismount-DiskImage` when done.
+   VHD*), for example `C:\TestDisks\example-stick.vhdx`. Disk Management attaches it; Windows then
+   gives it a `PhysicalDriveN` like a USB disk.
+
+   **Before you initialise or partition anything, find the VHDX's own disk number,** and use only
+   that one. This line, in an elevated PowerShell, shows it with the disk's size:
+
+   ```text
+   Get-DiskImage -ImagePath 'C:\TestDisks\example-stick.vhdx' | Get-Disk
+   ```
+
+   Then initialise that disk as MBR and partition it like a stick: a small partition for the guest,
+   then an NTFS Data partition. Detach it when done:
+
+   ```text
+   Dismount-DiskImage -ImagePath 'C:\TestDisks\example-stick.vhdx'
+   ```
+
+   Attach it again for the next test, then check the disk number again with the `Get-DiskImage`
+   line:
+
+   ```text
+   Mount-DiskImage -ImagePath 'C:\TestDisks\example-stick.vhdx'
+   ```
 3. **The stick, without changes to the VM:** dry runs, and reading the VM files without changing
    them.
 4. **The stick, one gated write at a time.** First copy its config text files to a folder on the PC
    outside the repository: the settings, `.vmx`, `.vbox`, `VirtualBox.xml` and the descriptors.
 
 Every check on the stick starts with the dry-run check below. A dry run on the stick still adds to
-the launcher's log and may move a full log aside. So the log is the one file a check may see
-change. Run the inventory tool before and after a check; every answer must stay the same:
+the launcher's log and may move a full log aside. So, apart from what a deploy or a start itself
+writes, the log is the one file a check may see change. Run the inventory tool before and after a
+check; every answer must stay the same:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Get-StickInventory.ps1 -Root X:\
 ```
- If a step fails, put the previous
-launcher back ([Go back](install-and-update.md#go-back-to-the-previous-launcher)) and describe what
-happened in the pull request.
+
+**If a step fails,** put the previous launcher back
+([Go back](install-and-update.md#go-back-to-the-previous-launcher)) and describe what happened in
+the pull request.
 
 ## Rules for the real stick
 
@@ -56,7 +78,7 @@ happened in the pull request.
 `tools\Compare-StickDryRun.ps1` is the first part of every stick check. Run it from the clone at the
 pull request's pushed commit. Before you run it:
 
-- plug the stick in, and let no VM run;
+- plug the stick in, make sure that `X:` is the stick's Data partition, and let no VM run;
 - close VMware;
 - close VirtualBox a minute before, so that its background service has ended.
 
@@ -160,12 +182,10 @@ end with `RESULT: OK`. A pull request that needs more lists it, from these:
   branch's `tools\Test-StickState.ps1` before anything is deployed. Its lines on the VM's files,
   host I/O cache, the bandwidth group and mounted partitions must say yes, none and 0, and it must
   end with `RESULT: OK`. A "no" stops the check: nothing is deployed until you decide which file
-  is right. [The read-only check](reference.md#the-read-only-check)
-  lists what it reports.
-- **The settings tool.** `tools\New-StickSettings.ps1 -Compare` must end with `RESULT: SAME` and say
-  that host I/O cache is on. Keys
-  set only in the stick's settings, such as `Hypervisor` or the optional disk keys, are listed by
-  name and are no difference.
+  is right. [The read-only check](reference.md#the-read-only-check) lists what it reports.
+- **The settings tool.** `tools\New-StickSettings.ps1 -Compare` must end with `RESULT: SAME` and
+  say that host I/O cache is on. Keys set only in the stick's settings, such as `Hypervisor` or the
+  optional disk keys, are listed by name and are no difference.
 - **A real start.** With the guest's own hibernation off, the owner starts the VM through
   `Start VM.cmd` in the program the pull request names, uses the guest and shuts it down from
   inside. For VirtualBox, set `Hypervisor` for that start, then put the settings file back byte for
@@ -176,8 +196,12 @@ end with `RESULT: OK`. A pull request that needs more lists it, from these:
   - the descriptor's extent lines equal those of a copy taken before, apart from the device names;
   - its other lines differ only where the program keeps its own entries, the `CID` and `ddb.`
     lines;
-  - its `.previous` copy below `LauncherData\backups` equals that earlier copy, disarmed, and a
+  - its `.previous.orig` copy below `LauncherData\backups` equals that earlier copy, disarmed, and a
     first copy that was there before is unchanged;
+  - after a VirtualBox start, the log has a drive-letter line for the `.vbox` and one for
+    `VirtualBox.xml`;
+  - a file whose paths moved has a `.previous.launcher-backup` copy below `LauncherData\backups`,
+    equal to its copy taken before;
   - for a VM size change, the `.vmx` or `.vbox` holds the new size, and the next start logs
     `VM size OK`.
 
@@ -194,15 +218,17 @@ To hold the launcher's lock for such a scratch test, type this in an elevated Po
 $m = [System.Threading.Mutex]::new($false, 'Global\PortableVM-Launcher'); $m.WaitOne(0)
 ```
 
+It prints `True` when it took the lock.
+
 Start the scratch dry run as a new process (`powershell -NoProfile -ExecutionPolicy Bypass -File
 ... -DryRun`), never in the PowerShell that holds the lock: a thread may take a mutex it holds
 again, so there the dry run would not be busy. `$m.ReleaseMutex(); $m.Dispose()` releases it.
 
 What the scratch copy should show:
 
-- Answering No to the administrator prompt shows the warning. The scratch log holds the request
+- Run from a normal PowerShell, answering No to the administrator prompt shows the warning. The scratch log holds the request
   line, then a `STOPPED:` line with `Error detail:` lines, all under one process ID.
-- Answering Yes: after the request line, the elevated run logs its start, the stop at the missing
+- Run from a normal PowerShell, answering Yes: after the request line, the elevated run logs its start, the stop at the missing
   settings, `Timings:` and `----- End: exit code 1 -----`, under another process ID.
 - While the lock is held, the scratch script from a normal PowerShell shows the busy message
   without an administrator prompt and exits with 1. An elevated scratch dry run stops as busy.

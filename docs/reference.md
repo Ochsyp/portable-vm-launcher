@@ -59,7 +59,7 @@ The keys, with their defaults:
 | Key | Default | What it sets |
 |---|---|---|
 | `SchemaVersion` | `2` | The file's format; the launcher reads only schema 2 |
-| `VmDisplayName`, `GuestName` | "the VM", "the guest" | How messages and the dialog title name the VM and the guest system; up to 40 characters each |
+| `VmDisplayName`, `GuestName` | "the VM", "the guest" | How messages name the VM and the guest system; up to 40 characters each. The dialog title is `VmDisplayName`, or "Portable VM" without it |
 | `Hypervisor` | `'Auto'` | `'Auto'`, `'VMware'` or `'VirtualBox'`; see [Saved states](how-it-works.md#saved-states) |
 | `VMwareView` | `'Window'` | `'Window'` or `'FullScreen'`, for VMware |
 | `SavedStatePolicy` | `'Ask'` | `'Ask'` before a saved state is resumed, or `'Refuse'` to stop instead |

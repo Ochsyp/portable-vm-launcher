@@ -31,8 +31,8 @@ flowchart TD
   B -->|no| C[Install the launcher and Start VM.cmd]
   B -->|yes| D[Build Launcher.new and check every copy]
   D -->|a copy differs| X
-  D -->|all pass| E[Launcher and its .cmd become Launcher.previous]
-  E --> F[Launcher.new becomes Launcher]
+  D -->|all pass| E[Launcher becomes Launcher.previous]
+  E --> F[Launcher.new becomes Launcher; the .cmd moves to Launcher.previous]
   F --> G[Remove the older copy]
   C --> H[Write Start VM.desktop]
   G --> H
@@ -73,8 +73,9 @@ Each of these stops the deploy before its first change, with a message that says
 
 - a VM running on the PC;
 - settings that do not pass the launcher's checks;
-- a `Launcher.previous` that holds anything else, such as the old settings after a migration; the
-  message says what to move away;
+- a `Launcher.previous` that is not a deploy's own unchanged copy. It may hold another file, such
+  as the old settings after a migration, or a hidden, read-only or linked file. The message says
+  what to move away;
 - a `Launcher` whose files no longer match its `SHA256SUMS`, while a `Launcher.previous` exists:
   after the deploy, that changed copy would be the only way back;
 - a `Start VM.desktop` that does not start the launcher, that is a folder, a link or read-only, or a
@@ -155,4 +156,5 @@ The code swap comes last, so the old launcher works until then.
   `LauncherData` to `LauncherData.bad`. If it moved something, also move back by hand the log from
   `LauncherData\logs` to `Launcher\launcher.log`, and the copies from
   `LauncherData\backups\legacy` to their places beside the VM files. The descriptor copies there
-  are disarmed.
+  are disarmed. Remove a `Launcher.new`, `Start VM.cmd.new` or `LauncherData.new` the migration
+  left, since each stops the next deploy.

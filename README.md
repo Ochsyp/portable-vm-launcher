@@ -26,7 +26,9 @@ Keep these rules every time. Breaking one can damage the guest's file system on 
 - **Keep the guest's own hibernation off.** A guest that hibernated with more memory may not wake
   with less.
 - **Inside the guest, a partition editor or a boot-loader install to the whole disk changes the
-  real stick.** Keep a copy of the boot area first; see [Boot area](docs/how-it-works.md#boot-area).
+  real stick.** Keep a copy of the boot area first: the part from the start of the disk to the
+  first partition. The launcher does not copy it, and you need a disk imaging tool for it; see
+  [Boot area](docs/how-it-works.md#boot-area).
 - **Keep shared folders, drag and drop and a shared clipboard off** for this VM. The hypervisor
   runs with administrator rights, so these would act on the PC with them.
 
@@ -49,7 +51,10 @@ You need the hypervisor on each PC where you use the stick. The stick needs:
   stops when either is missing. In each, its disk file is a raw-disk descriptor (`.vmdk`) on
   the stick;
 - for VMware, the lines `suspend.disabled = "TRUE"` and `uuid.action = "keep"` in the VM's `.vmx`;
-- for VirtualBox, "Use Host I/O Cache" on for the controller that holds the stick's disk.
+- for VirtualBox, host I/O cache on, as the safety rules say.
+
+The launcher starts a VM that is already there; it does not create one. This repository has no
+guide for creating the VM on the stick yet.
 
 ### On Linux
 
@@ -182,24 +187,12 @@ it. Otherwise it takes VMware Workstation if the PC has it and the VM has a `.vm
 VirtualBox; on Linux it is always VirtualBox. It runs once at a
 time on a PC: a second double-click says that another run is in progress.
 
-```mermaid
-flowchart TD
-  A[Double-click the launcher] --> B[Check settings, stick, VM files and the PC]
-  B -->|a check fails| X[Stop and say why]
-  B -->|all pass| C[Point the VM's disk file at the stick]
-  C --> D[Start the VM]
-  D --> E{VM running within 60 s?}
-  E -->|no| F[Point the disk file away, stop and say so]
-  E -->|yes| G[Watch the VM, hidden, every 5 s]
-  G --> H[VM ended: point the disk file away]
-```
-
 1. The launcher checks the settings, the stick's identity, the VM's files and the PC. Any failed
    check stops it before it changes anything, with a message that says why.
 2. It points the disk file of the program it starts at the stick ("arms" it) and starts the VM.
 3. If the VM does not run within 60 seconds, it points the file away again and says so.
 4. Otherwise it stays in the background, hidden, and checks every 5 seconds whether the VM still
-   runs. On Windows, Task Manager lists it as Windows PowerShell: leave it running.
+   runs.
 5. When the VM has ended, it points the disk file away from the stick ("disarms" it) and ends.
 
 [How it works](docs/how-it-works.md) lists every check and what each step writes.
@@ -234,9 +227,8 @@ It ends with one of these lines:
 | `RESULT: ATTENTION - <what needs it>` | 1 | Read what it names; [What can go wrong](#what-can-go-wrong) says what to do |
 | `RESULT: FAILED - <reason>` | 2 | The check could not run |
 
-A `Note:` line in the last run does not change the result line, so read the kinds of line listed for
-the last run as well. [The read-only check](docs/reference.md#the-read-only-check) lists everything
-it reports.
+[The read-only check](docs/reference.md#the-read-only-check) lists everything it reports, and the
+`Note:` lines that do not change the result line.
 
 ### Try a start without starting: the dry run
 
@@ -263,7 +255,7 @@ common cases:
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
-| A stop because host I/O cache is off | On a Windows PC, also for a Linux user: close VirtualBox, wait a minute, then run the settings tool with `-Compare -TurnOnHostIOCache`. The VM needs no saved state or snapshots. |
+| A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | On a Windows PC, also for a Linux user: close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1 with `-Compare -TurnOnHostIOCache` added. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
 | A stop because the VM runs in the other program | Shut the VM down in the program that runs it. |
 | A stop because the other program holds a saved state | Start through the launcher with `Hypervisor = 'Auto'`, on a PC with that program: the launcher resumes the VM there. Shut the guest down, then start again. |

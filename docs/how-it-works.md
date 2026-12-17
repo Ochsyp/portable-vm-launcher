@@ -107,8 +107,9 @@ Then it changes the files:
   read and write. The Data partition is blanked because Windows keeps using it while the VM runs,
   and VMware takes every volume it gives the guest away from Windows.
 
-Messages and the dialog title name the VM and the guest system as `VmDisplayName` and `GuestName`
-in the settings say. Without them they say "the VM" and "the guest".
+Messages name the VM and the guest system as `VmDisplayName` and `GuestName` in the settings say.
+Without them they say "the VM" and "the guest". The dialog title is `VmDisplayName`, or
+"Portable VM" without it.
 
 The launcher logs every run, from the request for administrator rights to its exit code, with the
 time each step took; see [Log](reference.md#log).
@@ -266,8 +267,9 @@ In VMware and in VirtualBox the guest can read and write it. So these change the
 - a boot-loader install to the whole disk, such as `grub-install` on the stick's device;
 - a partition editor, such as fdisk, parted or GParted.
 
-**Before such a job, keep a copy of the boot area, and do the job with care.** A partition editor
-must leave the Data partition where it is: the launcher checks where it starts and ends, and
+**Before such a job, keep a copy of the boot area, and do the job with care.** The launcher does not
+copy it; a disk imaging tool can, from the start of the disk to the first partition. A partition
+editor must leave the Data partition where it is: the launcher checks where it starts and ends, and
 refuses to start otherwise.
 
 The launcher does not mark the boot area read-only. A disk file that does so names the stick in two
