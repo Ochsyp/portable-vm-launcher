@@ -167,21 +167,29 @@ The result comes from the stick's state alone:
 ## A read-only Data partition
 
 On Linux the launcher and the settings tool stop, and write nothing, when Linux opened the stick's
-Data partition read-only. The manuals of the NTFS drivers give two causes:
+Data partition read-only. What the drivers' documentation says, not tried on a stick for this
+page:
 
-- ntfs-3g opens it read-only after Windows hibernated or used fast startup;
-- ntfs3 does not write to a partition marked as not closed cleanly, as after a stick was pulled
-  out.
+- ntfs-3g, which shows as `fuseblk`, opens it read-only after Windows hibernated or used fast
+  startup with the stick plugged in.
+- ntfs3 has an option to mount "even if volume is marked dirty". So a partition that was not
+  closed cleanly, as after a stick was pulled out, may not open for writing without it.
+- Other drivers, such as a newer in-kernel `ntfs`, may behave otherwise.
 
-Both come from the manuals; neither was tried on a stick for this page.
+This shows which driver opened the Data partition, in the `FSTYPE` column, and `ro` in `OPTIONS`:
+
+```bash
+findmnt -t fuseblk,ntfs3,ntfs -o TARGET,FSTYPE,OPTIONS
+```
 
 **With a Windows PC** plug the stick in, wait until Windows has opened it, then eject it there.
-If a Windows PC hibernated or used fast startup while the stick was plugged in, start that
-Windows and shut it down fully. The steps below are then the wrong ones: they would throw away
-what that Windows still keeps for the stick.
+If a Windows PC hibernated or used fast startup with the stick plugged in, start that Windows and
+shut it down fully. With `fuseblk` that is the likely cause.
 
 **Without Windows** use `ntfsfix`, a tool from the NTFS tools of ntfs-3g. Distributions ship it
-in a package named after ntfs-3g or ntfsprogs.
+in a package named after ntfs-3g or ntfsprogs. When a hibernated or fast-started Windows holds the
+stick, `ntfsfix` throws away what that Windows kept for it, such as the last changes to files. Use
+it then only when that Windows PC is gone for good.
 
 1. Shut down every VM. In the file manager, right-click the Data partition in the side pane and
    choose Unmount. Do not eject the stick: it must stay plugged in.
@@ -193,11 +201,11 @@ in a package named after ntfs-3g or ntfsprogs.
 
    Its `MOUNTPOINTS` column must be empty. If it is not, unmount it first; `ntfsfix` must not run
    on a mounted partition.
-3. Run `ntfsfix` on that partition, with its name from `lsblk` in place of `<name>`. It asks for
-   the administrator password:
+3. Run `ntfsfix` on that partition, with its name from `lsblk` in place of `<name>`. `pkexec`
+   asks for the administrator password, as a start of the launcher does:
 
    ```bash
-   sudo ntfsfix -d /dev/<name>
+   pkexec ntfsfix -d /dev/<name>
    ```
 
 4. Unplug the stick and plug it in again. Then run [the read-only check](#the-read-only-check).

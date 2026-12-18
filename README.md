@@ -280,7 +280,7 @@ common cases:
 | A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out; the next run then takes the lock. While a VM runs, that process is the watch: leave it running. |
 
 A run that waits for an answer to its resume question keeps the lock too: answer the question.
-The log, `LauncherData\logs\launcher.log`, records every run; [Log](docs/reference.md#log) reads it.
+The log, `LauncherData\logs\launcher.log`, records every run; see [Log](docs/reference.md#log).
 
 ## Where the details are
 
