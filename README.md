@@ -222,7 +222,7 @@ The read-only check shows how the stick stands at any time. It writes, moves and
 and needs no administrator rights. Run it after a start, before a deploy, or whenever something
 looks wrong.
 
-On Windows as below; on Linux, the command in [On Linux](#on-linux):
+On Linux, run the command in [On Linux](#on-linux). On Windows:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
@@ -236,7 +236,8 @@ It ends with one of these lines:
 | `RESULT: ATTENTION - <what needs it>` | 1 | Read what it names; [What can go wrong](#what-can-go-wrong) says what to do |
 | `RESULT: FAILED - <reason>` | 2 | The check could not run |
 
-[The read-only check](docs/reference.md#the-read-only-check) lists everything it reports.
+[The read-only check](docs/reference.md#the-read-only-check) lists everything it reports, and the
+`Note:` lines that do not change the result line.
 
 ### Try a start without starting: the dry run
 
@@ -275,12 +276,11 @@ The log, `LauncherData\logs\launcher.log`, records every run; see [Log](docs/ref
 ## Repository layout
 
 - `src/`: the launcher, which the deploy copies into the stick's `Launcher` folder.
-- `tools/`: the deploy, the settings tool, the read-only check, the inventory and their shared code.
-  `Compare-StickDryRun.ps1` is for contributors, and the release zip leaves it out.
+- `tools/`: the deploy, the settings tool, the read-only check, the inventory and their shared code;
+  `Compare-StickDryRun.ps1` is for contributors only.
 - `examples/`: the example settings.
-- `docs/`: the pages below; `writing.md` and `stick-tests.md` are for contributors, not in the zip.
-- `tests/`, `ci/`, `.github/` and `.githooks/`: the tests, CI and the repository standard, for
-  contributors; the release zip leaves them out.
+- `docs/`: the pages below; `writing.md` and `stick-tests.md` are for contributors only.
+- `tests/`, `ci/`, `.github/`, `.githooks/`: tests, CI and the standard, for contributors only.
 
 ## Where the details are
 

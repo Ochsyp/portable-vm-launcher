@@ -9,8 +9,8 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ### Added
 
-- The README has a short repository layout, one line per folder. To make room, two details of
-  the read-only check and the dry run moved to the reference.
+- The README has a short repository layout, one line per folder. To make room, where the
+  read-only check looks for the stick folder moved to the reference.
 
 ### Changed
 
