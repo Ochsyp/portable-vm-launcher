@@ -3574,6 +3574,96 @@ Describe 'New-StickSettings' {
         Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
     }
 
+    Context 'with the VirtualBox home that a start on Linux makes beside the settings'' one' {
+        BeforeEach {
+            # A start on Linux writes VirtualBox's VM list for Linux there.
+            Write-TestFile -Path (Join-Path $script:setupStick 'VirtualBox-linux\VirtualBox.xml') -Text ((@('<?xml version="1.0"?>', '<VirtualBox xmlns="http://www.virtualbox.org/" version="1.12-linux"/>', '') -join "`n"))
+        }
+
+        It 'leaves that home out and writes the settings'' home' {
+            $result = Invoke-SetupCheck
+            $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+            [IO.File]::ReadAllText($script:settingsPath) | Should -BeExactly $script:setupText
+            $result.Lines | Should -Contain '  VirtualBox.xml files below the stick folder: 2'
+            $result.Lines | Should -Contain '  of them in the launcher''s own VirtualBox home for Linux, left out: 1'
+        }
+
+        It 'leaves that home out and compares, also when its name differs in case' {
+            Rename-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox-linux') -NewName 'virtualbox-LINUX'
+            Write-TestFile -Path $script:settingsPath -Text $script:setupText
+            $result = Invoke-SetupCheck -Compare
+            $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+            $result.Lines[-1] | Should -BeExactly 'RESULT: SAME - every key the tool would write equals the stick''s settings'
+        }
+
+        It 'leaves it out also when the settings'' home lies one folder down' {
+            $null = New-Item -ItemType Directory -Path (Join-Path $script:setupStick 'VMs')
+            Move-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox') -Destination (Join-Path $script:setupStick 'VMs\VirtualBox')
+            Move-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox-linux') -Destination (Join-Path $script:setupStick 'VMs\VirtualBox-linux')
+            $result = Invoke-SetupCheck
+            $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+            [IO.File]::ReadAllText($script:settingsPath) | Should -BeExactly $script:setupText.Replace("'VirtualBox'", "'VMs\VirtualBox'").Replace("'VirtualBox\Test VM\Test VM.vbox'", "'VMs\VirtualBox\Test VM\Test VM.vbox'")
+        }
+
+        It 'still stops at a second home that is no such companion' {
+            Move-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox-linux') -Destination (Join-Path $script:setupStick 'Other-linux')
+            $result = Invoke-SetupCheck
+            $result.ExitCode | Should -Be 1 -Because ($result.Lines -join "`n")
+            $result.Lines[-1] | Should -BeExactly 'RESULT: NOT WRITTEN - found 2 VirtualBox.xml files below the stick folder; name VirtualBox''s home folder with -VirtualBoxHome'
+            $result.Lines | Should -Contain '  of them in the launcher''s own VirtualBox home for Linux, left out: 0'
+        }
+    }
+
+    It 'takes a VM file or the home by its path from the stick folder or in full: <Case>' -ForEach @(
+        @{ Case = 'paths from the stick folder with \'; More = { @{ VirtualBoxHome = 'VirtualBox'; VirtualBoxVbox = 'VirtualBox\Test VM\Test VM.vbox'; VMwareVmx = 'VMware\Test VM.vmx' } } }
+        @{ Case = 'paths from the stick folder with / and a / at the end of the folder'; More = { @{ VirtualBoxHome = 'VirtualBox/'; VirtualBoxVbox = 'VirtualBox/Test VM/Test VM.vbox'; VMwareVmx = 'VMware/Test VM.vmx' } } }
+        @{ Case = 'full paths in this system''s form'; More = {
+                @{ VirtualBoxHome = (Join-Path $script:setupStick 'VirtualBox'); VirtualBoxVbox = (Join-Path $script:setupStick 'VirtualBox\Test VM\Test VM.vbox'); VMwareVmx = (Join-Path $script:setupStick 'VMware\Test VM.vmx') }
+            }
+        }
+        @{ Case = 'full paths with / and a separator at the end of the folder'; More = {
+                $root = $script:setupStick.Replace('\', '/')
+                @{ VirtualBoxHome = "$root/VirtualBox/"; VirtualBoxVbox = "$root/VirtualBox/Test VM/Test VM.vbox"; VMwareVmx = "$root/VMware/Test VM.vmx" }
+            }
+        }
+    ) {
+        # Two of each, so that only the named ones can be taken.
+        Write-TestFile -Path (Join-Path $script:setupStick 'Other\VirtualBox.xml') -Text 'x'
+        Write-TestFile -Path (Join-Path $script:setupStick 'Other\Old VM.vbox') -Text 'x'
+        Write-TestFile -Path (Join-Path $script:setupStick 'Other\Old VM.vmx') -Text 'x'
+        $result = Invoke-SetupCheck -More (& $More)
+        $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
+        [IO.File]::ReadAllText($script:settingsPath) | Should -BeExactly $script:setupText
+    }
+
+    It 'refuses a VM file or the home that it does not find, and says what form the value takes: <Case>' -ForEach @(
+        @{ Case = 'the home''s VirtualBox.xml for the home'; More = { @{ VirtualBoxHome = (Join-Path $script:setupStick 'VirtualBox\VirtualBox.xml') } }
+            Reason = '-VirtualBoxHome names no folder with VirtualBox.xml below the stick folder; give the folder that holds VirtualBox.xml, by its path from the stick folder or in full'
+        }
+        @{ Case = 'a .vmx that is not there'; More = { @{ VMwareVmx = 'VMware\Other.vmx' } }
+            Reason = '-VMwareVmx names no .vmx file below the stick folder; give the .vmx file, by its path from the stick folder or in full'
+        }
+        @{ Case = 'the stick folder itself'; More = { @{ VirtualBoxHome = $script:setupStick } }
+            Reason = '-VirtualBoxHome names no folder with VirtualBox.xml below the stick folder; give the folder that holds VirtualBox.xml, by its path from the stick folder or in full'
+        }
+        @{ Case = 'a full path outside the stick folder'; More = { @{ VirtualBoxVbox = (Join-Path $TestDrive 'elsewhere\Test VM.vbox') } }
+            Reason = '-VirtualBoxVbox names a path outside the stick folder; give the .vbox file below it, by its path from the stick folder or in full'
+        }
+        @{ Case = 'a full path in a folder whose name starts like the stick folder''s'; More = { @{ VirtualBoxHome = "$($script:setupStick)2$([IO.Path]::DirectorySeparatorChar)VirtualBox" } }
+            Reason = '-VirtualBoxHome names a path outside the stick folder; give the folder that holds VirtualBox.xml below it, by its path from the stick folder or in full'
+        }
+        @{ Case = 'a path that climbs out of the stick folder'; More = { @{ VirtualBoxHome = '..\VirtualBox' } }
+            Reason = '-VirtualBoxHome names no folder with VirtualBox.xml below the stick folder; give the folder that holds VirtualBox.xml, by its path from the stick folder or in full'
+        }
+    ) {
+        $before = Get-SetupTree -Root $script:setupStick
+        $result = Invoke-SetupCheck -More (& $More)
+        $result.ExitCode | Should -Be 1 -Because ($result.Lines -join "`n")
+        $result.Lines[-1] | Should -BeExactly "RESULT: NOT WRITTEN - $Reason"
+        Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
+        ($result.Lines -join "`n") | Should -Not -Match ([regex]::Escape($script:setupStick))
+    }
+
     It 'compares without taking the stick''s disk key for the one raw disk the written settings need' {
         Write-TestFile -Path (Join-Path $script:setupStick 'VMware\Test VM.vmx') -Text ((@('config.version = "8"', 'uuid.action = "keep"', 'suspend.disabled = "TRUE"',
                     'scsi0:0.fileName = "stick.vmdk"', 'scsi0:0.present = "TRUE"', 'scsi0:1.fileName = "second.vmdk"', 'scsi0:1.present = "TRUE"', '') -join "`r`n"))

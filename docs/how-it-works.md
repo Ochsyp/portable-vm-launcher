@@ -43,6 +43,7 @@ The paths in this table start from the stick folder:
 | `Launcher.previous\` | The one earlier launcher: the one that the last deploy replaced |
 | `VMware\` | The VMware VM (`.vmx`) and its raw-disk descriptor |
 | `VirtualBox\` | The VirtualBox home: `VirtualBox.xml`, the VM folder and its descriptor |
+| `VirtualBox-linux\` | VirtualBox's home on Linux, which a start on Linux makes: its own `VirtualBox.xml` |
 
 ## Checks before a start
 
