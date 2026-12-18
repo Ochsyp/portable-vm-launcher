@@ -7,6 +7,10 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Changed
+
+- Repository standard 2.2.2: the copies and blocks of this release.
+
 ## [1.1.0] - 2026-12-18
 
 Setting up and updating a stick now works from Linux alone. The deploy and the settings tool run
