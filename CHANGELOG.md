@@ -22,6 +22,9 @@ Each version is the GitHub release `vX.Y.Z`.
 - The fix for host I/O cache in the README's table of stops works on Linux too.
 - A rename that the deploy makes stops at once when the new name is taken, with that cause, also on
   Linux.
+- When Linux opened the stick's Data partition read-only, the launcher and the settings tool say
+  what to do without a Windows PC too; see
+  [A read-only Data partition](docs/reference.md#a-read-only-data-partition).
 
 ## [1.0.2] - 2026-12-17
 

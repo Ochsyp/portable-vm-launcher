@@ -269,6 +269,7 @@ common cases:
 | A question about a write that did not finish | A crash or a pulled stick cut off a write. No is the default and stops; Yes takes the one step it names. See [Writes that did not finish](docs/how-it-works.md#writes-that-did-not-finish). |
 | A question about resuming a saved state | No is the default. Answer Yes only if you did not boot the stick another way since the VM was saved. |
 | The read-only check says a disk file "points at the stick: yes, although no VM runs" | The launcher was cut off while the VM ran, or the VM never started through it yet. The next start through the launcher sets it right. |
+| A stop because the Data partition is open read-only on Linux | With a Windows PC, open and eject the stick there. Without one, see [A read-only Data partition](docs/reference.md#a-read-only-data-partition). |
 | A stop because Windows or Linux has a partition of the VM's part open | Close it: on Linux, Unmount it in the file manager's side pane. |
 | A stop because host I/O cache is off (the VM needs no saved state or snapshots for the fix) | Close VirtualBox and wait a minute. Then run the command of [Set up a stick](#set-up-a-stick) step 1, on Windows or on Linux, with `-Compare -TurnOnHostIOCache` added. |
 | A stop because the stick's disk has a bandwidth group in VirtualBox | Set its bandwidth group to none, as the message says. |
@@ -279,8 +280,7 @@ common cases:
 | A run hangs and shows no window, while no VM runs | End its Windows PowerShell process in Task Manager, or sign out; the next run then takes the lock. While a VM runs, that process is the watch: leave it running. |
 
 A run that waits for an answer to its resume question keeps the lock too: answer the question.
-The log, `LauncherData\logs\launcher.log`, records every run; [Log](docs/reference.md#log) says
-how to read it.
+The log, `LauncherData\logs\launcher.log`, records every run; see [Log](docs/reference.md#log).
 
 ## Where the details are
 

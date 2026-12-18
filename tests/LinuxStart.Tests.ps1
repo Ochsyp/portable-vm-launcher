@@ -100,8 +100,8 @@ Describe 'The gate of a run on Linux' {
         [IO.File]::WriteAllText((Join-Path $script:stick 'LauncherData/logs'), '')
         $result = Invoke-PortableVM -LauncherPath $script:launcher
         $result.ExitCode | Should -Be 1
-        $result.Message | Should -BeExactly ('The stick''s Data part is open read-only on this PC, so the launcher cannot write the VM''s files. Plug the stick into a Windows PC, ' +
-            'wait until Windows has opened it, eject it there, then start the VM again. Nothing was started.')
+        $result.Message | Should -BeExactly ('The stick''s Data partition is open read-only on this PC, so the launcher cannot write the VM''s files. ' +
+            (Get-PvmReadOnlyAdvice -Again 'start the VM again') + ' Nothing was started.')
         Should -Invoke -CommandName Invoke-PvmLaunch -ModuleName PortableVM -Times 0 -Exactly
     }
 
