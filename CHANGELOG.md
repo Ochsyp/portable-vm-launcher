@@ -7,6 +7,14 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
+Setting up and updating a stick now works from Linux alone. The deploy and the settings tool run
+on Linux, and the README gives the Linux commands for its steps. When Linux opens the stick's Data
+partition read-only, the launcher and the settings tool also say what to do without a Windows PC.
+To get this on a stick, unpack this release and repeat the README's Set up a stick steps 2 to 5,
+on Windows or on Linux. The settings stay as they are.
+
 ### Added
 
 - The deploy runs on Linux too, so a stick can be updated without a Windows PC. It keeps its
@@ -248,7 +256,8 @@ the pages in `docs/` hold the rules in full.
 - A second launcher writing the log no longer fails, and a log error no longer hides the message
   box.
 
-[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/Ochsyp/portable-vm-launcher/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/Ochsyp/portable-vm-launcher/releases/tag/v1.0.0
