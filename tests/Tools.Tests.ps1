@@ -3589,11 +3589,15 @@ Describe 'New-StickSettings' {
         }
 
         It 'leaves that home out and compares, also when its name differs in case' {
-            Rename-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox-linux') -NewName 'virtualbox-LINUX'
+            # Windows refuses a rename that changes only the case, so the folder is written anew.
+            Remove-Item -LiteralPath (Join-Path $script:setupStick 'VirtualBox-linux') -Recurse
+            Write-TestFile -Path (Join-Path $script:setupStick 'virtualbox-LINUX\VirtualBox.xml') -Text 'x'
+            @(Get-ChildItem -LiteralPath $script:setupStick -Directory | Where-Object { $_.Name -like 'virtualbox-linux' } | ForEach-Object { $_.Name }) | Should -BeExactly @('virtualbox-LINUX')
             Write-TestFile -Path $script:settingsPath -Text $script:setupText
             $result = Invoke-SetupCheck -Compare
             $result.ExitCode | Should -Be 0 -Because ($result.Lines -join "`n")
             $result.Lines[-1] | Should -BeExactly 'RESULT: SAME - every key the tool would write equals the stick''s settings'
+            $result.Lines | Should -Contain '  of them in the launcher''s own VirtualBox home for Linux, left out: 1'
         }
 
         It 'leaves it out also when the settings'' home lies one folder down' {
