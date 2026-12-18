@@ -32,8 +32,11 @@ pwsh -NoProfile -File ./tools/New-StickSettings.ps1 -Target '<stick folder>'
 ```
 
 - It reads the stick's identity as the launcher checks it, and finds the one `.vmx`, `.vbox` and
-  `VirtualBox.xml` below the stick folder. When there are more, name them with `-VMwareVmx`,
-  `-VirtualBoxVbox` and `-VirtualBoxHome`.
+  `VirtualBox.xml` below the stick folder. It leaves out the VirtualBox home that a start on Linux
+  makes beside the settings' one, named like it with `-linux` added.
+- When there are more, name them with `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome`. Give
+  each by its path from the stick folder, such as `VirtualBox`, or in full. `-VirtualBoxHome`
+  names the folder that holds `VirtualBox.xml`, not the file.
 - It writes the file only when there is none, and only when each VM file attaches one raw disk on
   the stick. It never replaces a settings file.
 - It needs no administrator rights, and prints key names, never values. On Linux it refuses to run

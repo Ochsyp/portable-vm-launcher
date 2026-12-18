@@ -14,9 +14,11 @@
 # a launcher needs -Target. It reads the stick's identity as the launcher checks it (the
 # MBR signature, the number of 512-byte sectors and the Data partition that holds the folder),
 # finds the one .vmx, .vbox and VirtualBox.xml below the folder, or those that -VMwareVmx,
-# -VirtualBoxVbox and -VirtualBoxHome name, and checks with the launcher's own module that the
-# settings pass its checks and that each VM file attaches one raw disk on the stick. The disk files
-# and the VM's UUID are not written: the launcher reads them from the .vmx and the .vbox.
+# -VirtualBoxVbox and -VirtualBoxHome name, by their path from the folder or in full. It leaves
+# out the VirtualBox home that a start on Linux makes beside the settings' one. It checks with the
+# launcher's own module that the settings pass its checks and that each VM file attaches one raw
+# disk on the stick. The disk files and the VM's UUID are not written: the launcher reads them from
+# the .vmx and the .vbox.
 # It writes the file only when there is none, through the launcher's safe write, and never
 # replaces one. With -Compare it writes nothing on the stick: it writes the file it would make to
 # a run folder on this PC, below %LOCALAPPDATA%\PortableVM\setup on Windows and below
@@ -176,9 +178,10 @@ function Find-SetupFile {
 }
 
 # Return the relative path of the VM file that the parameter $Given names, with \ as separator,
-# or else the one file that $Found holds. Throws a refusal when $Given names no such file below
-# the stick folder $Root, or when $Found holds more or fewer than one; $What words the files and
-# $Parameter names the parameter. With -Folder, the folder of the found file is returned.
+# or else the one file that $Found holds. $Given is a path below the stick folder $Root, relative
+# to it or in full. Throws a refusal when $Given names no such file below $Root, or when $Found
+# holds more or fewer than one; $What words the files and $Parameter names the parameter. With
+# -Folder, $Given names a folder that holds the file, and the folder of the found file is returned.
 function Select-SetupPath {
     [CmdletBinding()]
     [OutputType([string])]
@@ -192,9 +195,24 @@ function Select-SetupPath {
         [switch]$Folder
     )
     if ($Given) {
-        $value = $Given.Replace('/', '\').TrimEnd('\')
-        $exists = if ($Extension) { Test-Path -LiteralPath (Join-PvmStickPath -Root $Root -Path $value) -PathType Leaf } else { Test-Path -LiteralPath (Join-PvmStickPath -Root $Root -Path $value) -PathType Container }
-        if ((Get-PvmPathProblem -Value $value -Extension $Extension) -or -not $exists) { throw (ConvertTo-SetupRefusal -Reason "$Parameter names no $What below the stick folder") }
+        $kind = if ($Folder) { "folder with $What" } else { "$What file" }
+        $form = if ($Folder) { "the folder that holds $What" } else { "the $What file" }
+        $value = $Given
+        $unusable = "$Parameter names no $kind below the stick folder; give $form, by its path from the stick folder or in full"
+        if ([IO.Path]::IsPathRooted($Given)) {
+            # A full path counts when it lies below the stick folder, as its part below it. Windows
+            # PowerShell 5.1 throws at a character that Windows forbids in a path.
+            try {
+                $below = Test-CompareBelow -Path $Given -Folder $Root
+                $full = [IO.Path]::GetFullPath($Given)
+            } catch { throw (ConvertTo-SetupRefusal -Reason $unusable) }
+            if (-not $below) { throw (ConvertTo-SetupRefusal -Reason "$Parameter names a path outside the stick folder; give $form below it, by its path from the stick folder or in full") }
+            $value = $full.Substring($Root.TrimEnd('\', '/').Length).TrimStart('\', '/')
+        }
+        $value = $value.Replace('/', '\').TrimEnd('\')
+        $problem = Get-PvmPathProblem -Value $value -Extension $Extension
+        $exists = (-not $problem) -and $(if ($Extension) { Test-Path -LiteralPath (Join-PvmStickPath -Root $Root -Path $value) -PathType Leaf } else { Test-Path -LiteralPath (Join-PvmStickPath -Root $Root -Path $value) -PathType Container })
+        if (-not $exists) { throw (ConvertTo-SetupRefusal -Reason $unusable) }
         return $value
     }
     if ($Found.Count -ne 1) { throw (ConvertTo-SetupRefusal -Reason "found $($Found.Count) $What files below the stick folder; name $(if ($Folder) { 'VirtualBox''s home folder' } else { 'the VM''s' }) with $Parameter") }
@@ -332,6 +350,16 @@ function Invoke-StickSetup {
         Add-SetupLine "  .vmx files below the stick folder: $($vmxFound.Count)"
         Add-SetupLine "  .vbox files below the stick folder: $($vboxFound.Count)"
         Add-SetupLine "  VirtualBox.xml files below the stick folder: $($homeFound.Count)"
+        # A start on Linux keeps VirtualBox's VM list for Linux in a home of its own, beside the
+        # settings' home and named like it with -linux added. It is never the settings' home. Case
+        # does not count, as on Windows, where the settings' name may differ in case from the folder.
+        $homeFolders = @($homeFound | ForEach-Object { $_.Substring(0, [Math]::Max(0, $_.LastIndexOf('\'))) })
+        $linuxHomes = @($homeFound | Where-Object {
+                $folder = $_.Substring(0, [Math]::Max(0, $_.LastIndexOf('\')))
+                $folder -and @($homeFolders | Where-Object { $_ -and "$_-linux" -ieq $folder }).Count
+            })
+        Add-SetupLine "  of them in the launcher's own VirtualBox home for Linux, left out: $($linuxHomes.Count)"
+        $homeFound = @($homeFound | Where-Object { $linuxHomes -notcontains $_ })
         $settings = [ordered]@{
             SchemaVersion      = 2
             StickMbrSignature  = Get-PvmDiskSignature -Disk $disk
