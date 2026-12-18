@@ -7,6 +7,11 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- The README has a short repository layout, one line per folder. To make room, two details of
+  the read-only check and the dry run moved to the reference.
+
 ### Changed
 
 - Repository standard 2.2.2: the copies and blocks of this release.
