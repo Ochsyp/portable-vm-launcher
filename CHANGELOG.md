@@ -7,15 +7,6 @@ Each version is the GitHub release `vX.Y.Z`.
 
 ## [Unreleased]
 
-### Fixed
-
-- The settings tool no longer stops at a stick that was started on Linux. It leaves out the
-  VirtualBox home that such a start makes beside the settings' one, so `-Compare` and a new setup
-  need no `-VirtualBoxHome` there.
-- `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome` take a full path below the stick folder as
-  well as one from it. When the tool finds no such file or folder, it says what form the value
-  takes.
-
 ### Added
 
 - The README has a short repository layout, one line per folder. To make room, where the
@@ -24,6 +15,15 @@ Each version is the GitHub release `vX.Y.Z`.
 ### Changed
 
 - Repository standard 2.2.2: the copies and blocks of this release.
+
+### Fixed
+
+- The settings tool no longer stops at a stick that was started on Linux. It leaves out the
+  VirtualBox home that such a start makes beside the settings' one, so `-Compare` and a new setup
+  need no `-VirtualBoxHome` there.
+- `-VMwareVmx`, `-VirtualBoxVbox` and `-VirtualBoxHome` take a full path below the stick folder as
+  well as one from it. When the tool finds no such file or folder, it says what form the value
+  takes.
 
 ## [1.1.0] - 2026-12-18
 

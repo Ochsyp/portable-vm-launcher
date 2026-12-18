@@ -3664,6 +3664,13 @@ Describe 'New-StickSettings' {
         ($result.Lines -join "`n") | Should -Not -Match ([regex]::Escape($script:setupStick))
     }
 
+    It 'refuses a full path that the system cannot read as a path, as Windows PowerShell 5.1 does one with a forbidden character' {
+        Mock Test-CompareBelow { throw [ArgumentException]::new('Illegal characters in path.') }
+        $result = Invoke-SetupCheck -More @{ VMwareVmx = (Join-Path $script:setupStick 'VMware\Test VM.vmx') }
+        $result.ExitCode | Should -Be 1 -Because ($result.Lines -join "`n")
+        $result.Lines[-1] | Should -BeExactly 'RESULT: NOT WRITTEN - -VMwareVmx names no .vmx file below the stick folder; give the .vmx file, by its path from the stick folder or in full'
+    }
+
     It 'compares without taking the stick''s disk key for the one raw disk the written settings need' {
         Write-TestFile -Path (Join-Path $script:setupStick 'VMware\Test VM.vmx') -Text ((@('config.version = "8"', 'uuid.action = "keep"', 'suspend.disabled = "TRUE"',
                     'scsi0:0.fileName = "stick.vmdk"', 'scsi0:0.present = "TRUE"', 'scsi0:1.fileName = "second.vmdk"', 'scsi0:1.present = "TRUE"', '') -join "`r`n"))
