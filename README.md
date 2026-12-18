@@ -222,17 +222,11 @@ The read-only check shows how the stick stands at any time. It writes, moves and
 and needs no administrator rights. Run it after a start, before a deploy, or whenever something
 looks wrong.
 
-On Windows:
+On Linux, run the command in [On Linux](#on-linux). On Windows:
 
 ```text
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\tools\Test-StickState.ps1 -Target X:\
 ```
-
-On Linux, run the command in [On Linux](#on-linux).
-
-For a stick folder one level below the Data partition's root, add its name to the path. Without
-`-Target` it looks for the stick folder at a drive's root and one level below; on Linux, below
-`/media` and `/run/media`.
 
 It ends with one of these lines:
 
@@ -249,14 +243,11 @@ It ends with one of these lines:
 
 A dry run takes every decision of a real start and logs what would change, without changing a VM
 file or starting anything. Run it from an elevated PowerShell; here the stick folder is the root of
-`X:`. [Dry run](docs/reference.md#dry-run) has the details.
+`X:`. [Dry run](docs/reference.md#dry-run) has the details, and how to read it.
 
 ```text
 powershell -NoProfile -ExecutionPolicy Bypass -File X:\Launcher\Start-PortableVM.ps1 -DryRun
 ```
-
-It exits with 1 when a real start would stop; [Dry run](docs/reference.md#dry-run) says how to read
-it.
 
 ## What can go wrong
 
@@ -281,6 +272,15 @@ common cases:
 
 A run that waits for an answer to its resume question keeps the lock too: answer the question.
 The log, `LauncherData\logs\launcher.log`, records every run; see [Log](docs/reference.md#log).
+
+## Repository layout
+
+- `src/`: the launcher, which the deploy copies into the stick's `Launcher` folder.
+- `tools/`: the deploy, the settings tool, the read-only check, the inventory and their shared code;
+  `Compare-StickDryRun.ps1` is for contributors only.
+- `examples/`: the example settings.
+- `docs/`: the pages below; `writing.md` and `stick-tests.md` are for contributors only.
+- `tests/`, `ci/`, `.github/`, `.githooks/`: tests, CI and the standard, for contributors only.
 
 ## Where the details are
 

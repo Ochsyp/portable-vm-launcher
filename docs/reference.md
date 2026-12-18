@@ -131,6 +131,10 @@ Its lines hold a check and yes, no or unknown, never a value read from the stick
 writes no file, on the stick or on the PC, and needs no administrator rights. The README gives its
 commands for Windows and Linux.
 
+For a stick folder one level below the Data partition's root, add its name to the `-Target` path.
+Without `-Target` it looks for the stick folder at a drive's root and one level below; on Linux,
+below `/media` and `/run/media`.
+
 Each line is a check and a kind, a yes or no, or a count. It reports:
 
 - whether the settings pass the launcher's checks, and whether the stick is the configured one
