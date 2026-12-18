@@ -10,7 +10,7 @@ Each version is the GitHub release `vX.Y.Z`.
 ## [1.1.0] - 2026-12-18
 
 Setting up and updating a stick now works from Linux alone. The deploy and the settings tool run
-on Linux, and the README gives the Linux command for each step. When Linux opens the stick's Data
+on Linux, and the README gives the Linux commands for its steps. When Linux opens the stick's Data
 partition read-only, the launcher and the settings tool also say what to do without a Windows PC.
 To get this on a stick, unpack this release and repeat the README's Set up a stick steps 2 to 5,
 on Windows or on Linux. The settings stay as they are.
