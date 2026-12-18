@@ -3712,7 +3712,12 @@ Describe 'New-StickSettings' {
             $before = Get-SetupTree -Root $script:setupStick
             $result = Invoke-SetupCheck -Compare:$Compare -More $More
             $result.ExitCode | Should -Be $Code -Because ($result.Lines -join "`n")
-            if ($Code) { $result.Lines[-1] | Should -BeLike 'RESULT: NOT WRITTEN - Linux opened the stick''s Data partition read-only;*' }
+            if ($Code) {
+                # The launcher's stop gives the same steps.
+                $result.Lines[-1] | Should -BeExactly ('RESULT: NOT WRITTEN - Linux opened the stick''s Data partition read-only, so the tool cannot write there. ' +
+                    (Get-PvmReadOnlyAdvice -Again 'run the tool again'))
+                $result.Lines[-1] | Should -BeLike '*With a Windows PC: plug the stick in*Without Windows: follow "A read-only Data partition"*Then run the tool again.'
+            }
             else { $result.Lines[-1] | Should -BeLike 'RESULT: SAME*' }
             Get-SetupTree -Root $script:setupStick | Should -BeExactly $before
         }

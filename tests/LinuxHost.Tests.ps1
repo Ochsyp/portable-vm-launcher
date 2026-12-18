@@ -429,13 +429,21 @@ Describe 'The stick on Linux' {
     }
 
     Context 'a read-only Data part' {
-        It 'stops with what to do, and only when it is read-only' {
+        It 'stops with what to do, with and without Windows, and only when it is read-only' {
             $script:mountJson = Get-TestMountJson -Change @{ options = 'ro' }
             Get-PvmReadOnlyStop -Location (Get-TestLocation) -Names $script:names | Should -BeExactly (
-                'The stick''s Data part is open read-only on this PC, so the launcher cannot write the VM''s files. Plug the stick into a Windows PC, wait until Windows has opened it, ' +
-                'eject it there, then start the VM again. Nothing was started.')
+                'The stick''s Data partition is open read-only on this PC, so the launcher cannot write the VM''s files. ' +
+                'Linux does so when Windows did not shut down fully, and with some drivers when the stick was pulled out without being ejected. ' +
+                'With a Windows PC: plug the stick in, wait until Windows has opened it, then eject it there. ' +
+                'Without Windows: follow "A read-only Data partition" in docs/reference.md of the launcher''s release. Then start the VM again. Nothing was started.')
             $script:mountJson = Get-TestMountJson
             Get-PvmReadOnlyStop -Location (Get-TestLocation) -Names $script:names | Should -BeNullOrEmpty
+        }
+
+        It 'points to a part of the reference that is there' {
+            $reference = [IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'docs/reference.md'))
+            $reference | Should -Match '(?m)^## A read-only Data partition\r?$'
+            Get-PvmReadOnlyAdvice -Again 'go on' | Should -BeLike '*Without Windows: follow "A read-only Data partition" in docs/reference.md*'
         }
 
         It 'says nothing for a drive letter' {
@@ -476,7 +484,7 @@ Describe 'The launch on Linux' {
     It 'stops a read-only Data part right after the stick is found' {
         $script:mountJson = Get-TestMountJson -Change @{ options = 'ro' }
         $script:context.Location = Get-TestLocation
-        Get-TestStop { Invoke-PvmLaunch -Context $script:context } | Should -BeLike 'The stick''s Data part is open read-only on this PC*'
+        Get-TestStop { Invoke-PvmLaunch -Context $script:context } | Should -BeLike 'The stick''s Data partition is open read-only on this PC*'
         Should -Invoke -CommandName Invoke-PvmGetDeviceGuard -ModuleName PortableVM -Times 0 -Exactly
     }
 

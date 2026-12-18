@@ -7,6 +7,7 @@ checks.
 - [Settings](#settings)
 - [Tools and exit codes](#tools-and-exit-codes)
 - [The read-only check](#the-read-only-check)
+- [A read-only Data partition](#a-read-only-data-partition)
 - [Dry run](#dry-run)
 - [Log](#log)
 - [What stays the same between versions](#what-stays-the-same-between-versions)
@@ -162,6 +163,50 @@ The result comes from the stick's state alone:
   there.
 - A `Note:` line in the last run does not change the result line, so read the kinds of line listed
   for the last run as well.
+
+## A read-only Data partition
+
+On Linux the launcher and the settings tool stop, and write nothing, when Linux opened the stick's
+Data partition read-only. The manuals of the NTFS drivers give two causes:
+
+- ntfs-3g opens it read-only after Windows hibernated or used fast startup;
+- ntfs3 does not write to a partition marked as not closed cleanly, as after a stick was pulled
+  out.
+
+Both come from the manuals; neither was tried on a stick for this page.
+
+**With a Windows PC** plug the stick in, wait until Windows has opened it, then eject it there.
+If a Windows PC hibernated or used fast startup while the stick was plugged in, start that
+Windows and shut it down fully. The steps below are then the wrong ones: they would throw away
+what that Windows still keeps for the stick.
+
+**Without Windows** use `ntfsfix`, a tool from the NTFS tools of ntfs-3g. Distributions ship it
+in a package named after ntfs-3g or ntfsprogs.
+
+1. Shut down every VM. In the file manager, right-click the Data partition in the side pane and
+   choose Unmount. Do not eject the stick: it must stay plugged in.
+2. Find the Data partition: the stick's partition with `ntfs` as its file system.
+
+   ```bash
+   lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS
+   ```
+
+   Its `MOUNTPOINTS` column must be empty. If it is not, unmount it first; `ntfsfix` must not run
+   on a mounted partition.
+3. Run `ntfsfix` on that partition, with its name from `lsblk` in place of `<name>`. It asks for
+   the administrator password:
+
+   ```bash
+   sudo ntfsfix -d /dev/<name>
+   ```
+
+4. Unplug the stick and plug it in again. Then run [the read-only check](#the-read-only-check).
+
+What `ntfsfix` does, as its manual says: it fixes some basic faults, empties the NTFS journal,
+and with `-d` clears the mark that the partition needs a check. It is not Windows' `chkdsk` and
+repairs no damage. Emptying the journal can lose the last changes before the stick was pulled
+out. A write of the launcher's that was cut off this way shows as a
+[write that did not finish](how-it-works.md#writes-that-did-not-finish).
 
 ## Dry run
 

@@ -1250,6 +1250,18 @@ function Get-PvmLinuxVmPartitionUse {
     [pscustomobject]@{ Uses = @($uses | Select-Object -Unique); Open = $open; Problem = '' }
 }
 
+# Return why Linux opened the stick's Data partition read-only and what to do, with and without a
+# Windows PC, ending in "Then $Again.". The launcher's stop and the settings tool give this same
+# text, so the two cannot drift apart.
+function Get-PvmReadOnlyAdvice {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Again)
+    'Linux does so when Windows did not shut down fully, and with some drivers when the stick was pulled out without being ejected. ' +
+    'With a Windows PC: plug the stick in, wait until Windows has opened it, then eject it there. ' +
+    "Without Windows: follow ""A read-only Data partition"" in docs/reference.md of the launcher's release. Then $Again."
+}
+
 # Return the message of the stop for a stick whose Data part Linux has mounted read-only, at
 # $Location (Get-PvmStickLocation), naming the VM as $Names says, or nothing. Linux does that with
 # an NTFS part that Windows or a pulled stick left open.
@@ -1261,8 +1273,8 @@ function Get-PvmReadOnlyStop {
         [Parameter(Mandatory)][hashtable]$Names
     )
     if ($Location.Kind -ne 'MountPoint' -or -not $Location.ReadOnly) { return }
-    Format-PvmMessage -Names $Names -Template ('The stick''s Data part is open read-only on this PC, so the launcher cannot write the VM''s files. Plug the stick into a Windows PC, ' +
-        'wait until Windows has opened it, eject it there, then start {vm} again. Nothing was started.')
+    Format-PvmMessage -Names $Names -Template (
+        'The stick''s Data partition is open read-only on this PC, so the launcher cannot write the VM''s files. ' + (Get-PvmReadOnlyAdvice -Again 'start {vm} again') + ' Nothing was started.')
 }
 
 # --- Settings --------------------------------------------------------------------------------

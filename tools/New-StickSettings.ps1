@@ -315,7 +315,7 @@ function Invoke-StickSetup {
         }
         # Linux opens the Data partition read-only after Windows left it unclean; a write would fail.
         if ($location.ReadOnly -and (-not $Compare -or $TurnOnHostIOCache)) {
-            throw (ConvertTo-SetupRefusal -Reason 'Linux opened the stick''s Data partition read-only; plug the stick into a Windows PC, wait until Windows has opened it, eject it there, then run the tool again')
+            throw (ConvertTo-SetupRefusal -Reason ('Linux opened the stick''s Data partition read-only, so the tool cannot write there. ' + (Get-PvmReadOnlyAdvice -Again 'run the tool again')))
         }
         $disk = $stick.Disk
         if ($disk.PartitionStyle -ne 'MBR' -or $disk.LogicalSectorSize -ne 512) { throw (ConvertTo-SetupRefusal -Reason 'the stick is no MBR disk with 512-byte sectors, which the launcher needs') }
